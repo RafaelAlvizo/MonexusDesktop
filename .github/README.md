@@ -2,7 +2,7 @@
 
 [Download Monexus for Windows (x64)](https://github.com/RafaelAlvizo/MonexusDesktop/releases/latest/download/Monexus-Workspace-Setup-x64.exe). Open the downloaded file, choose your desktop shortcuts and select **Install**. On an existing installation the wizard offers **Update** or **Repair**. Select **Open Monexus** when setup finishes.
 
-Setup installs Microsoft Edge WebView2 if needed, checks the installed files against its package, and opens the local workspace in a test window. Stay connected to the internet if setup needs to download WebView2. If a check fails, the wizard offers **Retry** and **Open setup report**. A separate profile is available for eligible profile conflicts and may require signing in again.
+Setup installs Microsoft Edge WebView2 if needed and checks the installed files against its package. The workspace opens when you select **Open Monexus**. Stay connected to the internet if setup needs to download WebView2. If a check fails, the wizard offers **Retry** and **Open setup report**. If the workspace fails to start after setup, its error dialog gives the Windows error code and the path to a startup report when one can be saved.
 
 If Monexus is already running, save your work and choose **Quit Monexus Workspace** from its tray icon before installing. For future updates, use **Update** inside Monexus. The updater verifies the version and SHA-256 digest against the GitHub release before launching setup.
 

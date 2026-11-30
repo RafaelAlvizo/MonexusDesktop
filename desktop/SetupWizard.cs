@@ -7,7 +7,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 internal sealed class SetupOptions {
-    internal bool Desktop, UpdateDesktop, Separate;
+    internal bool Desktop, UpdateDesktop;
     internal readonly string Action;
     internal SetupOptions(string[] args, bool quiet, string updateShortcut) {
         using (var key = Registry.CurrentUser.OpenSubKey(InstallPaths.UninstallKey)) {
@@ -55,7 +55,7 @@ internal sealed class SetupWizard : Form {
     readonly SetupReport report;
     readonly string app;
     readonly Label heading = new Label(), detail = new Label(), location = new Label();
-    readonly CheckBox desktop = new CheckBox(), updater = new CheckBox(), separate = new CheckBox();
+    readonly CheckBox desktop = new CheckBox(), updater = new CheckBox();
     readonly ProgressBar progress = new ProgressBar();
     readonly FlowLayoutPanel body = new FlowLayoutPanel();
     readonly Button primary = new Button(), secondary = new Button();
@@ -85,14 +85,13 @@ internal sealed class SetupWizard : Form {
         heading.AutoSize = detail.AutoSize = location.AutoSize = true;
         heading.Font = new Font(Font.FontFamily, 15, FontStyle.Bold);
         detail.Margin = new Padding(3,5,3,10); location.ForeColor = Color.DimGray;
-        desktop.AutoSize = updater.AutoSize = separate.AutoSize = true;
+        desktop.AutoSize = updater.AutoSize = true;
         desktop.Text = "Create a desktop shortcut to Monexus";
         updater.Text = "Add an update shortcut to the desktop";
-        separate.Text = "Try a separate Monexus profile (you may need to sign in again)";
         desktop.Checked = options.Desktop; updater.Checked = options.UpdateDesktop;
-        progress.Height = 10; progress.Maximum = 5; progress.Margin = new Padding(3,7,3,10);
+        progress.Height = 10; progress.Maximum = 4; progress.Margin = new Padding(3,7,3,10);
         location.Margin = new Padding(3,12,3,0);
-        body.Controls.AddRange(new Control[] { heading, detail, progress, desktop, updater, separate, location });
+        body.Controls.AddRange(new Control[] { heading, detail, progress, desktop, updater, location });
         layout.Controls.Add(body,0,1);
         body.SizeChanged += delegate {
             int width = Math.Max(180, body.ClientSize.Width - body.Padding.Horizontal - 24);
@@ -115,18 +114,17 @@ internal sealed class SetupWizard : Form {
         layout.Controls.Add(footer,0,2); AcceptButton = primary; CancelButton = secondary;
         FormClosing += (s,e) => { if (page == Page.Working) e.Cancel = true; };
         heading.Text = options.Action + " Monexus Workspace";
-        detail.Text = "Setup will check Microsoft Edge WebView2, verify the app files, and test the workspace on this PC.";
+        detail.Text = "Setup will check Microsoft Edge WebView2 and verify the installed app files.";
         location.Text = "Version " + BuildVersion.Value + "\n" + InstallPaths.Root;
         primary.Text = options.Action; secondary.Text = "Cancel";
-        separate.Visible = progress.Visible = openReport.Visible = false;
+        progress.Visible = openReport.Visible = false;
     }
 
     void BeginInstall() {
         options.Desktop = desktop.Checked; options.UpdateDesktop = updater.Checked;
-        options.Separate = separate.Visible && separate.Checked;
         page = Page.Working; Result = 1;
         heading.Text = options.Action == "Repair" ? "Repairing Monexus" : options.Action == "Update" ? "Updating Monexus" : "Installing Monexus";
-        desktop.Visible = updater.Visible = separate.Visible = openReport.Visible = location.Visible = false;
+        desktop.Visible = updater.Visible = openReport.Visible = location.Visible = false;
         primary.Enabled = secondary.Enabled = false; progress.Value = 0; progress.Visible = true;
         detail.Text = "Preparing setup…";
         var worker = new Thread(() => {
@@ -149,19 +147,11 @@ internal sealed class SetupWizard : Form {
         openReport.Visible = report.FileName != null; secondary.Text = "Close";
         if (error == null) {
             heading.Text = "Monexus is ready";
-            detail.Text = "The installed workspace opened successfully on this PC." + (note.Length > 0 ? "\n\n" + note : "");
+            detail.Text = "Setup is complete. Select Open Monexus to launch the workspace." + (note.Length > 0 ? "\n\n" + note : "");
             primary.Text = "Open Monexus"; return;
         }
         heading.Text = "Setup needs attention"; primary.Text = "Retry";
         detail.Text = error.Message;
-        var startup = error as WebViewPrerequisite.StartupFailure;
-        if (startup != null) {
-            bool folderError = startup.Code == unchecked((int)0x8007139F) || startup.Code == unchecked((int)0x80070005);
-            separate.Visible = folderError && !InstallPaths.HasFolderOverride() && InstallPaths.SelectedProfile() != InstallPaths.SeparateProfile;
-            separate.Checked = options.Separate;
-            if (separate.Visible && !options.Separate) detail.Text += "\n\nRestart Windows and retry, or select a separate profile below. Your original profile is kept.";
-            else detail.Text += "\n\nShare the setup report with your Monexus contact or IT.";
-        }
     }
 
     void OpenWorkspace() {

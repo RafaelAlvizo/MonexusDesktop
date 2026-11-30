@@ -207,16 +207,24 @@ internal class WorkspaceWindow : Form {
         return false;
     }
 
+    readonly List<string> profileFailures = new List<string>();
+
     async Task<CoreWebView2Environment> OpenProfile(string profile) {
-        var env = await CoreWebView2Environment.CreateAsync(null, profile, null);
-        var candidate = new WebView2 { Dock = DockStyle.Fill };
+        string step = "Create the WebView2 environment";
+        WebView2 candidate = null;
         try {
+            var env = await CoreWebView2Environment.CreateAsync(null, profile, null);
+            step = "Attach the browser control to the window";
+            candidate = new WebView2 { Dock = DockStyle.Fill };
             Controls.Add(candidate);
+            step = "Initialize the WebView2 controller";
             await candidate.EnsureCoreWebView2Async(env);
             view = candidate;
             return env;
-        } catch {
-            candidate.Dispose();
+        } catch (Exception error) {
+            profileFailures.Add(step + " (0x" + error.GetBaseException().HResult.ToString("X8") + ")" +
+                Environment.NewLine + error);
+            if (candidate != null) candidate.Dispose();
             throw;
         }
     }
@@ -241,6 +249,21 @@ internal class WorkspaceWindow : Form {
         var env = await OpenProfile(recovery);
         File.WriteAllText(recovery + ".active", "");
         return env;
+    }
+
+    string SaveStartupFailure(string stage, Exception error) {
+        string report = "Monexus Workspace " + BuildVersion.Value + Environment.NewLine +
+            String.Join(Environment.NewLine, profileFailures) + Environment.NewLine + stage + Environment.NewLine + error;
+        string name = "Monexus-Startup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N") + ".txt";
+        foreach (var folder in new[] { Path.Combine(Path.GetDirectoryName(InstallPaths.Profile), "Setup logs"), Path.GetTempPath() }) {
+            try {
+                Directory.CreateDirectory(folder);
+                string file = Path.Combine(folder, name);
+                File.WriteAllText(file, report);
+                return "\n\nStartup report: " + file;
+            } catch (IOException) {} catch (UnauthorizedAccessException) {}
+        }
+        return "";
     }
 
     int verificationResult = 1;
@@ -353,9 +376,9 @@ internal class WorkspaceWindow : Form {
             } else MessageBox.Show(this, "Run the latest Monexus installer to install Microsoft Edge WebView2.", Text);
             quitting = true; Close();
         } catch (Exception error) {
-            string help = ProfileConflict(error) ? "Restart Windows to release the WebView2 profile, then open Monexus again.\n\n" : "";
-            MessageBox.Show(this, "Monexus could not " + stage + ".\n\n" + help + error.Message +
-                "\nWindows code: 0x" + error.GetBaseException().HResult.ToString("X8"), Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, "Monexus could not " + stage + ".\n\n" + error.Message +
+                "\nWindows code: 0x" + error.GetBaseException().HResult.ToString("X8") + SaveStartupFailure(stage, error),
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             quitting = true; Close();
         }
     }

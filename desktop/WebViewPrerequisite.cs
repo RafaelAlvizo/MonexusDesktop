@@ -16,30 +16,6 @@ internal static class WebViewPrerequisite {
         }
     }
 
-    internal sealed class StartupFailure : IOException {
-        internal readonly int Code;
-        internal StartupFailure(int code, string detail) : base(
-            "Windows could not open the local workspace (0x" + code.ToString("X8") + ")." +
-            (String.IsNullOrWhiteSpace(detail) ? "" : "\n" + detail.Trim())) { Code = code; }
-    }
-
-    internal static void VerifyStartup(string directory, bool separate, Action<string> log) {
-        var start = new ProcessStartInfo(Path.Combine(directory, "Monexus.exe"),
-            separate ? "/verify-startup /separate-profile" : "/verify-startup") {
-            UseShellExecute = false, WorkingDirectory = directory, CreateNoWindow = true, RedirectStandardOutput = true
-        };
-        using (var child = Process.Start(start)) {
-            var output = child.StandardOutput.ReadToEndAsync();
-            if (!child.WaitForExit(65000)) {
-                try { child.Kill(); child.WaitForExit(5000); } catch (InvalidOperationException) {}
-                throw new TimeoutException("Windows did not finish the startup check. Restart Windows and retry setup.");
-            }
-            string detail = output.Wait(1500) ? output.Result.Trim() : "";
-            if (detail.Length != 0) log(detail);
-            if (child.ExitCode != 0) throw new StartupFailure(child.ExitCode, detail);
-        }
-    }
-
     static bool Available(string directory) {
         int result = Run(directory, "Monexus.exe", "/check-webview", 30000);
         if (result == 0) return true;

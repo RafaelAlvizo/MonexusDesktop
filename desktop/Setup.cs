@@ -255,16 +255,8 @@ internal static class Setup {
                         if (!Digest(dest).SequenceEqual(hash.ComputeHash(original))) throw new IOException("File verification failed for "+name+".");
                 }
             }
-            progress(3, "Opening a test window and loading the installed workspace.");
-            string folderPolicy = InstallPaths.FolderOverrideSource();
-            report.Write("Profile: " + (folderPolicy != null ? folderPolicy :
-                options.Separate || InstallPaths.SelectedProfile() == InstallPaths.SeparateProfile ? "separate" :
-                InstallPaths.SelectedProfile() == InstallPaths.Profile ? "original" : "recovery"));
-            foreach (var setting in new[] { "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" })
-                if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable(setting))) report.Write("Configured: " + setting);
-            WebViewPrerequisite.VerifyStartup(versionDir, options.Separate, report.Write);
             verified = true;
-            progress(4, "Registering Monexus and applying your shortcut choices.");
+            progress(3, "Registering Monexus and applying your shortcut choices.");
             string exe=Path.Combine(versionDir,"Monexus.exe"),setup=Path.Combine(Root,"MonexusSetup.exe");
             if(!String.Equals(Application.ExecutablePath,setup,StringComparison.OrdinalIgnoreCase)) {
                 string next=Path.Combine(temp,"NextSetup.exe");
@@ -280,7 +272,6 @@ internal static class Setup {
             using(var k=Registry.CurrentUser.CreateSubKey(UninstallKey)){
                 k.SetValue("DisplayName",Product);k.SetValue("DisplayVersion",Version);k.SetValue("UpdateSource",setup);k.SetValue("Publisher","Monexus");k.SetValue("DisplayIcon",exe);k.SetValue("InstallLocation",Root);k.SetValue("UninstallString","\""+setup+"\" /uninstall");
                 k.SetValue("DesktopShortcut",options.Desktop ? 1 : 0);k.SetValue("UpdateShortcut",options.UpdateDesktop ? 1 : 0);
-                if(options.Separate) k.SetValue("UseSeparateProfile",1);
             }
             foreach(var finish in cleanup) {
                 try { finish(); } catch(IOException ex) { report.Write("Legacy cleanup: " + ex.Message); }

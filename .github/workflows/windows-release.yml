@@ -26,6 +26,9 @@ jobs:
         shell: pwsh
         run: |
           $installer = Resolve-Path 'release/Monexus-Workspace-Setup-x64.exe'
+          # A profile that can never host a browser must still allow installation and repair.
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'unusable-profile-file'
+          Set-Content -LiteralPath $env:WEBVIEW2_USER_DATA_FOLDER 'fixture'
           $setup = Start-Process -FilePath $installer -ArgumentList '/quiet' -WindowStyle Hidden -PassThru -Wait
           if ($setup.ExitCode -ne 0) { throw "Setup returned $($setup.ExitCode)" }
           $root = Join-Path $env:LOCALAPPDATA 'Programs/Monexus Workspace'
@@ -54,13 +57,14 @@ jobs:
           $original = (Get-FileHash $sample).Hash
           Add-Content $sample 'Setup repair fixture'
           $before = (Get-FileHash $sample).Hash
-          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'unusable-profile-file'
-          Set-Content -LiteralPath $env:WEBVIEW2_USER_DATA_FOLDER 'fixture'
-          $failed = Start-Process $installer -ArgumentList '/quiet /nodesktop /no-update-shortcut' -WindowStyle Hidden -Wait -PassThru
-          if ($failed.ExitCode -eq 0 -or (Get-FileHash $sample).Hash -ne $before -or !(Test-Path $deskLink)) {
-            throw 'A failed startup check must restore the previous files and shortcuts.'
-          }
-          Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER
+          # A genuine file-install failure must still roll back and preserve shortcut choices.
+          $lock = [IO.File]::OpenRead($app)
+          try {
+            $failed = Start-Process $installer -ArgumentList '/quiet /nodesktop /no-update-shortcut' -WindowStyle Hidden -Wait -PassThru
+            if ($failed.ExitCode -eq 0 -or (Get-FileHash $sample).Hash -ne $before -or !(Test-Path $deskLink)) {
+              throw 'A failed repair must preserve existing files and shortcuts.'
+            }
+          } finally { $lock.Dispose() }
           foreach ($arguments in '/quiet /nodesktop /no-update-shortcut','/quiet') {
             $repair = Start-Process $installer -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
             if ($repair.ExitCode -ne 0 -or (Get-FileHash $sample).Hash -ne $original -or
@@ -68,6 +72,14 @@ jobs:
               throw 'Repair failed to restore the file or remember shortcut choices.'
             }
           }
+          if ((Get-Content -Raw $env:WEBVIEW2_USER_DATA_FOLDER).Trim() -ne 'fixture') {
+            throw 'Setup modified the browser profile fixture.'
+          }
+          # Exercise the renderer on the build machine, independently of end-user installation.
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'monexus-render-test'
+          $renderer = Start-Process $app -ArgumentList '/verify-startup' -WindowStyle Hidden -PassThru
+          if (!$renderer.WaitForExit(65000)) { $renderer.Kill(); throw 'Workspace render test timed out.' }
+          if ($renderer.ExitCode -ne 0) { throw "Workspace render test returned $($renderer.ExitCode)" }
       - name: Read setup reports if verification fails
         if: failure()
         shell: pwsh
@@ -78,8 +90,39 @@ jobs:
           name: windows-installer
           path: release/Monexus-Workspace-Setup-x64.exe
           if-no-files-found: error
-  publish:
+  upgrade:
     needs: build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+      - name: Upgrade after a 1.4.19 profile check fails
+        shell: pwsh
+        run: |
+          $previous = Join-Path $env:RUNNER_TEMP 'Monexus-1.4.19.exe'
+          Invoke-WebRequest 'https://github.com/RafaelAlvizo/MonexusDesktop/releases/download/v1.4.19/Monexus-Workspace-Setup-x64.exe' -OutFile $previous
+          if ((Get-FileHash $previous).Hash -ne 'A0D677F370B4A470355EBA4E69FC86BE2AD4E392B3F6D4DE1C11F029481D1167') {
+            throw 'Unexpected 1.4.19 installer digest.'
+          }
+          $old = Start-Process $previous -ArgumentList '/quiet /nodesktop' -WindowStyle Hidden -Wait -PassThru
+          if ($old.ExitCode -ne 0) { throw 'Could not install the 1.4.19 test fixture.' }
+          $marker = Join-Path $env:LOCALAPPDATA 'Monexus/WebView/upgrade-fixture.txt'
+          Set-Content -LiteralPath $marker 'existing profile'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'unusable-profile-file'
+          Set-Content -LiteralPath $env:WEBVIEW2_USER_DATA_FOLDER 'fixture'
+          $blocked = Start-Process $previous -ArgumentList '/quiet' -WindowStyle Hidden -Wait -PassThru
+          if ($blocked.ExitCode -eq 0) { throw 'Expected the 1.4.19 profile check to block setup.' }
+          $installer = Get-Item 'Monexus-Workspace-Setup-x64.exe'
+          $upgrade = Start-Process $installer.FullName -ArgumentList '/quiet' -WindowStyle Hidden -Wait -PassThru
+          $record = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/MonexusWorkspace'
+          $version = $installer.VersionInfo.FileVersionRaw.ToString(3)
+          if ($upgrade.ExitCode -ne 0 -or $record.DisplayVersion -ne $version -or
+              $record.DesktopShortcut -ne 0 -or (Get-Content -Raw $marker).Trim() -ne 'existing profile') {
+            throw 'Upgrade after a failed profile check did not preserve the profile and shortcut choice.'
+          }
+  publish:
+    needs: upgrade
     runs-on: ubuntu-latest
     permissions:
       contents: write
