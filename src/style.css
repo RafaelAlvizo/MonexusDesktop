@@ -1843,3 +1843,51 @@ button.roster-row:hover { background: var(--lane); }
 .sidebar .nav-label,.sidebar .conversation-list h4{font-size:11px;}
 .sidebar .nav-item>svg:first-child,.sidebar .nav-label button svg{width:18px;height:18px;}
 .sidebar .conversation-list .avatar.small{width:24px;height:24px;}
+
+/* Inbox, desktop extensions and communication controls */
+.notice-list { padding: 5px 16px; }
+.activity-row { width: 100%; display: flex; align-items: center; gap: 14px; padding: 15px 8px;
+  text-align: left; color: var(--ink); border-bottom: 1px solid var(--line); border-radius: 0; }
+.activity-row:last-child { border-bottom: 0; }
+.activity-row .grow { display: grid; min-width: 0; gap: 5px; overflow-wrap: anywhere; }
+.activity-row small, .plugin-card small, .delivery-row small { color: var(--dim); }
+.activity-row .grow > span { color: var(--dim); line-height: 1.5; }
+button.activity-row:hover { background: var(--hover); }
+.activity-icon, .plugin-icon { display: grid; place-items: center; flex: 0 0 auto; background: var(--tint); color: var(--accent); border-radius: 12px; }
+.activity-icon { width: 38px; height: 38px; }
+.release-link .activity-icon { color: #f4fbea; background: #386652; }
+.release-notes section { padding: 6px 0; }
+.release-notes ul { padding-left: 20px; margin: 6px 0; }
+.release-notes li { line-height: 1.6; padding: 3px 0; }
+.modal.release-dialog { width: min(590px, 96vw); }
+.release-dialog > header { padding: 28px; color: white; background: radial-gradient(circle at 95% -80%, transparent 36%, #ffffff0c 37% 48%, transparent 49% 58%, #ffffff0c 59% 69%, transparent 70%), linear-gradient(115deg, #183f36, #366a56); }
+.release-dialog > header h2 { font-size: 26px; letter-spacing: -.04em; }
+.release-dialog > header .eyebrow { color: #c2e3d3; margin-bottom: 5px; }
+.release-dialog > header .icon-btn { color: white; }
+.release-dialog > footer { justify-content: space-between; align-items: center; }
+.release-dialog > footer small, .release-notes li { color: var(--dim); }
+.release-notes section + section { border-top: 1px solid var(--line); padding-top: 15px; }
+.delivery-row small { display: block; }
+.delivery-options { min-width: 0; }
+.delivery-row { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 10px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.delivery-row small { margin-top: 3px; }
+.delivery-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.delivery-choice { display: inline-flex; align-items: center; gap: 5px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; cursor: pointer; }
+.delivery-choice.on { background: var(--tint); }
+.delivery-choice:has(input:disabled) { opacity: .6; cursor: default; }
+.delivery-choice input { width: auto; margin: 0; accent-color: var(--accent); }
+.plugin-card { max-width: 650px; padding: 26px; display: grid; gap: 20px; }
+.plugin-heading { display: flex; gap: 14px; align-items: center; }
+.plugin-heading h2 { margin-top: 4px; }
+.plugin-icon { width: 56px; height: 56px; }
+.plugin-card p { color: var(--dim); max-width: 62ch; line-height: 1.65; }
+.plugin-settings { display: grid; gap: 12px; padding: 16px; background: var(--lane); border-radius: 10px; }
+.plugin-settings .label { max-width: 200px; }
+.recipient-picker > input { width: 100%; }
+.recipient-picker .activity-row { flex-shrink: 0; }
+.notice-message .text-btn { position: static; font-size: 13px; width: auto; height: auto; color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .activity-row, .delivery-choice, .conversation-row .nav-item, .top-actions .btn { transition: background-color 140ms ease, color 140ms ease; }
+  .chat-page .feed, .notice-list, .plugin-card { animation: workspace-appear 155ms ease-out; }
+
+}

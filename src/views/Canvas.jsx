@@ -782,9 +782,9 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
     </section>
   );
 }
-export default function Canvas({ api, me, members, contributions }) {
+export default function Canvas({ api, me, members, contributions, initialId }) {
   const pages = usePages(api, 'canvas.list', {}),
-    [id, open] = useState(''),
+    [id, open] = useState(initialId || ''),
     [tab, choose] = useState('Mine'),
     [creating, create] = useState(false),
     [name, setName] = useState(''),

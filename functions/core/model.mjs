@@ -49,7 +49,38 @@ export const events = [
   'channel_message',
   'eod_report',
   'ticket_activity',
+  'ticket_comment',
+  'ticket_move',
+  'board_activity',
+  'sharing',
+  'meeting_call',
+  'meeting_reminder',
 ];
+export const githubEvents = ['pr_opened', 'pr_ready', 'pr_merged', 'pr_closed', 'push'];
+export function inboxSection(n) {
+  if (!n || n.channel || n.meeting || n.room || n.eodDay) return null;
+  if (githubEvents.includes(n.type)) return 'GitHub';
+  if ((n.board && (eventGroups.Boards.includes(n.type) || n.type === 'mention')) || n.type === 'board_activity') return 'Boards';
+  if (n.type === 'sharing') return 'Sharing';
+  if (n.type === 'developer_update') return 'Updates';
+  return null;
+}
+export const eventGroups = {
+  Boards: ['assignment', 'ticket_activity', 'ticket_comment', 'ticket_move', 'board_activity'],
+  Messages: ['direct_message', 'channel_message', 'announcement', 'mention'],
+  GitHub: githubEvents,
+  Workspace: ['sharing', 'meeting_call', 'meeting_reminder', 'eod_report'],
+};
+export const supportsInbox = type => githubEvents.includes(type) || eventGroups.Boards.includes(type) || ['mention', 'sharing'].includes(type);
+export function deliverySetting(rules, event, method) {
+  const previous = ['ticket_move', 'ticket_comment'].includes(event) ? 'ticket_activity' : null;
+  return rules?.[event]?.[method] ?? (previous ? rules?.[previous]?.[method] : undefined);
+}
+export const deliveryAudience = user => isAdmin(user) ? 'admins' : 'members';
+export function policyAllows(policy, event, method) {
+  return deliverySetting(policy?.overrides, event, method) ?? deliverySetting(policy?.group, event, method) ??
+    deliverySetting(policy?.defaults, event, method) ?? true;
+}
 export const eventNames = {
   pr_opened: 'Pull request opened',
   pr_ready: 'Ready for review',
@@ -57,7 +88,13 @@ export const eventNames = {
   pr_closed: 'Closed without merge',
   push: 'Push',
   assignment: 'Ticket assignment',
-  ticket_activity: 'Board ticket activity',
+  ticket_activity: 'Ticket edits and attachments',
+  ticket_comment: 'Ticket comments',
+  ticket_move: 'Ticket moves',
+  board_activity: 'Board settings and ideas',
+  sharing: 'Sharing invitations',
+  meeting_call: 'Incoming calls',
+  meeting_reminder: 'Scheduled meetings',
   mention: 'Mention',
   announcement: 'Announcement',
   direct_message: 'Direct message',
@@ -504,7 +541,7 @@ export function aggregatePresence(sessions = {}, showMeeting = false, now = Date
 }
 export const defaultDelivery = () =>
   Object.fromEntries(
-    events.map((e) => [e, { inbox: true, banner: true, sound: true }]),
+    events.map((e) => [e, { ...(supportsInbox(e) ? { inbox: true } : {}), banner: true, sound: true }]),
   );
 export function deliveryFor(
   event,
@@ -513,13 +550,11 @@ export function deliveryFor(
   presence = 'Offline',
 ) {
   const enabled = (key) =>
-    (policy?.overrides?.[event]?.[key] ??
-      policy?.defaults?.[event]?.[key] ??
-      true) &&
-    (prefs.events?.[event]?.[key] ?? true);
+    policyAllows(policy, event, key) &&
+    (deliverySetting(prefs.events, event, key) ?? true);
   const live = ['Online', 'Idle'].includes(presence);
   return {
-    inbox: enabled('inbox'),
+    inbox: supportsInbox(event) && enabled('inbox'),
     banner: live && enabled('banner') && prefs.banners !== false,
     sound: live && enabled('sound') && prefs.sound === true,
   };

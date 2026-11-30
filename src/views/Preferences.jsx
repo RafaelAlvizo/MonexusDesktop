@@ -7,62 +7,43 @@ import React, { useEffect, useRef, useState } from 'react';
 import { getMeetingRingtone, meetingRingtones, meetingSoundEnabled, ringMeeting, setMeetingRingtone, setMeetingSound } from '../meetingAudio.mjs';
 import { Btn, Label, Check, Tabs, ErrorText, useJob } from '../ui.jsx';
 import {
-  events,
+  eventGroups, deliverySetting, policyAllows, supportsInbox,
   eventNames,
   methods,
   presenceStates,
   onlineMode,
   isAdmin,
 } from '../../functions/core/model.mjs';
-export function Matrix({ value, onChange, inherit = false }) {
-  return (
-    <div className="matrix">
-      <table>
-        <thead>
-          <tr>
-            <th>Event</th>
-            {methods.map((m) => (
-              <th key={m}>{m}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {events.map((e) => (
-            <tr key={e}>
-              <td>{eventNames[e]}</td>
-              {methods.map((m) => (
-                <td key={m}>
-                  <select
-                    aria-label={eventNames[e] + ' ' + m}
-                    value={
-                      value?.[e]?.[m] === undefined
-                        ? inherit
-                          ? 'inherit'
-                          : 'on'
-                        : value[e][m]
-                          ? 'on'
-                          : 'off'
-                    }
-                    onChange={(ev) => {
-                      const v = ev.target.value,
-                        row = { ...value?.[e] };
-                      if (v === 'inherit') delete row[m];
-                      else row[m] = v === 'on';
-                      onChange({ ...value, [e]: row });
-                    }}
-                  >
-                    {inherit && <option value="inherit">Workspace default</option>}
-                    <option value="on">On</option>
-                    <option value="off">Off</option>
-                  </select>
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+const deliveryLabels = { inbox: 'Inbox', banner: 'Banner', sound: 'Sound' };
+export function DeliveryOptions({ value, onChange, inherit = false, policy, personal = false }) {
+  const [group, choose] = useState('Boards');
+  function change(event, method, enabled) {
+    onChange({ ...value, [event]: { ...value?.[event], [method]: enabled } });
+  }
+  return <section className="delivery-options">
+    <Tabs values={Object.keys(eventGroups)} value={group} onChange={choose}/>
+    {eventGroups[group].map(event => <div className="delivery-row" key={event}>
+      <div><strong>{eventNames[event]}</strong>
+        {event === 'mention' && <small>Inbox includes ticket mentions.</small>}
+        {inherit && <small>{Object.keys(value?.[event] || {}).length ? 'Customized' : 'Uses defaults'}</small>}
+      </div>
+      <div className="delivery-controls">{methods.filter(m => m !== 'inbox' || supportsInbox(event)).map(method => {
+        const allowed = policyAllows(policy, event, method);
+        const locked = personal && !allowed;
+        const checked = !locked && (deliverySetting(value, event, method) ?? allowed);
+        return <label key={method} className={'delivery-choice' + (checked ? ' on' : '')}
+          title={locked ? 'Turned off by your administrator' : deliveryLabels[method]}>
+          <input type="checkbox" checked={checked} disabled={locked}
+            aria-label={eventNames[event] + ' ' + method} onChange={e => change(event, method, e.target.checked)}/>
+          {deliveryLabels[method]}</label>;
+      })}
+      {inherit && Object.keys(value?.[event] || {}).length > 0 &&
+        <button className="text-btn" aria-label={'Use defaults for ' + eventNames[event]} onClick={() => {
+          const next = { ...value }; delete next[event]; onChange(next);
+        }}>Reset</button>}
+      </div>
+    </div>)}
+  </section>;
 }
 export default function Preferences({
   api,
@@ -70,7 +51,7 @@ export default function Preferences({
   members,
   contributions,
   prefs,
-  onPrefs,
+  onPrefs, policy, policyError,
   tell,
 
   signOut,
@@ -250,18 +231,11 @@ export default function Preferences({
               </Label>
             )}
           </div>
-          <p className="muted">
-            Do Not Disturb pauses banners and sounds while you’re online. Choose
-            “Workspace default” below to use your team’s notification settings.
-          </p>
-          <details className="advanced-settings">
-            <summary>Customize notifications by event</summary>
-            <Matrix
-              value={p.events}
-              onChange={(events) => patch({ events })}
-              inherit
-            />
-          </details>
+          <h3>Delivery by topic</h3>
+          <p className="muted">Choose where each alert appears. Dimmed controls are turned off by your administrator. Do Not Disturb pauses banners and sounds.</p>
+          {policy && <DeliveryOptions value={p.events} onChange={events => patch({ events })}
+            policy={policy} inherit personal/>}
+          <ErrorText error={policyError}/>
         </div>
       )}
       <ErrorText error={job.error} />

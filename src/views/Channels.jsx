@@ -252,9 +252,9 @@ function Feed({
   meeting,
   onProfile,
   popOut,
-  initialDraft = '',
+  initialDraft,
   inboxMessage,
-  consumeDraft,
+  saveDraft,
 }) {
   const [recent, setRecent] = useState(
       () => recentMessages(api).get(ch.id) || [],
@@ -266,8 +266,8 @@ function Feed({
     typingWriter = useRef(null),
     [older, setOlder] = useState([]),
     [end, setEnd] = useState(false),
-    [body, text] = useState(initialDraft),
-    [tags, setTags] = useState([]),
+    [body, text] = useState(initialDraft?.body || ''),
+    [tags, setTags] = useState(initialDraft?.tags || []),
     [caret, setCaret] = useState(-1),
     [choice, setChoice] = useState(0),
     [reply, to] = useState(null),
@@ -290,8 +290,9 @@ function Feed({
     composer = useRef(null);
   useEffect(() => {
     composer.current?.focus();
-    consumeDraft?.();
+
   }, [ch.id]);
+  useEffect(() => { saveDraft?.({body, tags}); }, [body, tags]);
   const query =
     caret < 0 ? null : body.slice(0, caret).match(/(?:^|\s)@([^@\s]*)$/u);
   const candidates = query
@@ -1041,7 +1042,7 @@ export default function Channels({
   onSelect,
   onProfile,
   popOut,
-  initialPeer,
+  initialPeer, compose, closeCompose,
   tell,
 }) {
   const [list, setList] = useState([]),
@@ -1051,6 +1052,7 @@ export default function Channels({
     [presence, setPresence] = useState({}),
     [direct, setDirect] = useState(null),
     [query, search] = useState(''),
+    [recipientSearch, findRecipient] = useState(''),
     job = useJob();
   useEffect(() => {
     let live = true,
@@ -1093,7 +1095,8 @@ export default function Channels({
   const visible = list.filter((c) => c.kind !== 'direct' && matches(c.name));
   useEffect(() => api.watchPresence(setPresence, tell), [api]);
   const drafts = useRef({}),
-    openRequest = useRef(0);
+    openRequest = useRef(0), currentSelection = useRef(selected);
+  currentSelection.current = showing ? selected : '';
   function openDirect(target) {
     const request = ++openRequest.current;
     const existing =
@@ -1103,23 +1106,30 @@ export default function Channels({
       onSelect(existing.id);
       return;
     }
-    onSelect('pending_' + target);
+    currentSelection.current = 'pending_' + target;
+    onSelect(currentSelection.current);
     job.run(async () => {
-      const c = await api.command('channel.direct', { target });
+      let c;
+      try { c = await api.command('channel.direct', { target }); }
+      catch (e) { if (request === openRequest.current && currentSelection.current === 'pending_' + target) { onSelect(''); tell(e); } return; }
       setDirect(c);
       setList((old) => (old.some((x) => x.id === c.id) ? old : [...old, c]));
-      if (request === openRequest.current) onSelect(c.id);
+      if (request === openRequest.current && currentSelection.current === 'pending_' + target) onSelect(c.id);
     });
   }
   useEffect(() => {
     if (initialPeer) openDirect(initialPeer);
   }, [api, initialPeer]);
+  useEffect(() => {
+    if (compose?.peer) { openDirect(compose.peer); closeCompose(); }
+    else if (compose) findRecipient('');
+  }, [compose]);
   const [expanded, expand] = useState(true),
     [hiddenOpen, showHidden] = useState(false);
   const [activity, setActivity] = useState([]);
   useEffect(() => api.watchUnreadConversations(setActivity, e => { setActivity([]); tell(e); }), [api]);
-  const unknownChannels = activity.filter(a => !a.peer && !list.some(c => c.id === a.channel))
-    .map(a => a.channel).sort().join(',');
+  const unknownChannels = [...new Set([...activity.map(a => a.channel), showing && selected])]
+    .filter(id => id && !id.startsWith('pending_') && !list.some(c => c.id === id)).sort().join(',');
   useEffect(() => {
     if (unknownChannels) refresh(n => n + 1);
   }, [unknownChannels]);
@@ -1190,6 +1200,8 @@ export default function Channels({
       setOrder(current => ({ ...current, hidden: saved }));
     });
   }
+  const recipients = members.filter(m => m.active && m.id !== me.id &&
+    (m.name + ' ' + m.email).toLowerCase().includes(recipientSearch.trim().toLowerCase()));
   const groupList = (items, group, dm, hidden = false) => {
     const rows = sorted(items, group).filter(x => !!order.hidden?.[group]?.includes(x.id) === hidden);
     if (hidden && !rows.length) return null;
@@ -1348,8 +1360,8 @@ export default function Channels({
                 key={ch.id}
                 inboxMessage={inboxMessage?.channel === ch.id ? inboxMessage : null}
                 {...{ api, ch, me, members, tell, presence, meeting, onProfile, popOut }}
-                initialDraft={drafts.current[peerId] || ''}
-                consumeDraft={() => delete drafts.current[peerId]}
+                initialDraft={drafts.current[peerId || ch.id] || ''}
+                saveDraft={value => { drafts.current[peerId || ch.id] = value; }}
                 configure={isAdmin(me) && !peerId ? () => setEdit(ch) : null}
               />
             ) : selected?.startsWith('pending_') ? (
@@ -1362,7 +1374,7 @@ export default function Channels({
                     aria-label="Message"
                     placeholder="Write a message…"
                     onChange={(e) => {
-                      drafts.current[selected.slice(8)] = e.target.value;
+                      drafts.current[selected.slice(8)] = { body: e.target.value, tags: [] };
                     }}
                   />
                 </div>
@@ -1373,6 +1385,17 @@ export default function Channels({
           </div>
         </div>
       )}
+      {compose && !compose.peer && <Modal title="New message" onClose={closeCompose}>
+        <div className="form-body recipient-picker">
+          <input type="search" autoFocus aria-label="Find a teammate" placeholder="Search by name or email"
+            value={recipientSearch} onChange={e => findRecipient(e.target.value)}/>
+          {recipients.map(m =>
+            <button className="activity-row" key={m.id} disabled={job.busy} onClick={() => { closeCompose(); openDirect(m.id); }}>
+              <PersonIcon person={m} state={presence[m.id]}/><span className="grow"><strong>{m.name}</strong><small>{m.email}</small></span>
+              <ChevronRight size={16}/></button>)}
+          {!recipients.length && <Empty>No matching teammates.</Empty>}
+        </div>
+      </Modal>}
       {edit && (
         <ChannelSettings
           {...{ api, members }}

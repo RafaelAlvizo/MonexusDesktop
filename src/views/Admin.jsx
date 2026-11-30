@@ -1,7 +1,7 @@
 import {Roles} from './Sharing.jsx';
 import React, { useState } from 'react';
 import { Plus, Settings2, Trash2, ShieldCheck } from 'lucide-react';
-import { events, eventNames } from '../../functions/core/model.mjs';
+import { githubEvents, eventNames, deliveryAudience } from '../../functions/core/model.mjs';
 import {
   Btn,
   Label,
@@ -15,7 +15,7 @@ import {
   useLoad,
   openLink,
 } from '../ui.jsx';
-import { Matrix } from './Preferences.jsx';
+import { DeliveryOptions } from './Preferences.jsx';
 function Member({ api, me, initial, onClose, saved }) {
   const [email, set] = useState(initial?.email || ''),
     [role, choose] = useState(initial?.role || 'member'),
@@ -66,18 +66,18 @@ function Member({ api, me, initial, onClose, saved }) {
     </Modal>
   );
 }
-function PolicyForm({ api, target, initial, tell }) {
+function PolicyForm({ api, scope, initial, policy, tell }) {
   const [v, set] = useState(initial),
     job = useJob();
   return (
     <>
-      <Matrix value={v} onChange={set} inherit={!!target} />
+      <DeliveryOptions value={v} policy={policy} onChange={set} inherit={!!(scope.target || scope.audience)} />
       <Btn
         kind="primary"
         disabled={job.busy}
         onClick={() =>
           job.run(async () => {
-            await api.command('policy.set', { target, value: v });
+            await api.command('policy.set', { ...scope, value: v });
             tell('Delivery policy saved.');
           })
         }
@@ -89,27 +89,38 @@ function PolicyForm({ api, target, initial, tell }) {
   );
 }
 function Policies({ api, members, tell }) {
-  const [target, choose] = useState(''),
-    value = useLoad(() => api.command('policy.get', { target }), [api, target]);
+  const [target, choose] = useState('');
+  const person = members.find(m => target === 'person/' + m.id);
+  const scope = person ? { target: person.id } : target ? { audience: target } : {};
+  const value = useLoad(async () => {
+    const [initial, defaults, group] = await Promise.all([api.command('policy.get', scope),
+      target ? api.command('policy.get') : null,
+      person ? api.command('policy.get', { audience: deliveryAudience(person) }) : null]);
+    return { target, initial, policy: { defaults, group } };
+  }, [api, target, person?.role]);
   return (
     <>
-      <Label name="Delivery policy">
+      <h2>Notification delivery</h2>
+      <p className="muted">Choose workspace defaults, adjust them for a role, or set exceptions for one person. People can mute any delivery method you enable.</p>
+      <Label name="Apply settings to">
         <select value={target} onChange={(e) => choose(e.target.value)}>
           <option value="">Workspace defaults</option>
+          <option value="members">All workspace members</option>
+          <option value="admins">Administrators and owner</option>
           {members
             .filter((m) => m.active)
             .map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
+              <option key={m.id} value={'person/' + m.id}>
+                {m.name} · {m.role}
               </option>
             ))}
         </select>
       </Label>
-      {value.data && (
+      {value.data?.target === target && (
         <PolicyForm
           key={target}
-          {...{ api, target, tell }}
-          initial={value.data}
+          {...{ api, scope, tell }}
+          initial={value.data.initial} policy={value.data.policy}
         />
       )}
       <ErrorText error={value.error} />
@@ -119,7 +130,7 @@ function Policies({ api, members, tell }) {
 function RepositoryEvents({ api, repo, tell }) {
   const [selected, setSelected] = useState(repo.events), job = useJob();
   return <section className="field-box stack"><h3>{repo.name}</h3>
-    <div className="row wrap">{events.slice(0,5).map(e =>
+    <div className="row wrap">{githubEvents.map(e =>
       <Check key={e} checked={selected.includes(e)} onChange={v => setSelected(v.target.checked
         ? [...selected,e] : selected.filter(k => k !== e))}>{eventNames[e]}</Check>)}</div>
     <div><Btn onClick={() => job.run(async () => {

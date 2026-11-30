@@ -4,7 +4,7 @@ import { attachmentType } from '../src/attachmentTypes.mjs';
 import { boundsOf, resizeFromCorner } from '../src/whiteboardGeometry.mjs';
 import { callVideo } from '../src/callVideo.mjs';
 import {
-  boardTemplate, withPause, updateTicketTimer,
+  boardTemplate, withPause, updateTicketTimer, inboxSection, deliveryFor, defaultPrefs,
   aggregatePresence, channelAllows, onlineMode, presenceStates,
   figmaEmbed,cleanAcl,mayContribute,
 } from '../functions/core/model.mjs';
@@ -189,4 +189,29 @@ test('existing boards gain Pause once and only active timing resumes after a pau
   assert.equal(move('doing',900).running,900);
   assert.equal(move('done',930).elapsed,100);
   assert.equal(updateTicketTimer(board,{column:'doing',updatedAt:80},'pause',150).elapsed,50);
+});
+
+test('inbox categories exclude conversations and meetings, including legacy mention and announcement records', () => {
+  for (const n of [{ channel: 'dm', type: 'mention' }, { type: 'direct_message' },
+    { type: 'announcement', channel: 'news' }, { type: 'meeting_invite' }, { type: 'eod_report' }])
+    assert.equal(inboxSection(n), null);
+  assert.equal(inboxSection({ board: 'team', type: 'mention' }), 'Boards');
+  assert.equal(inboxSection({ type: 'push' }), 'GitHub');
+  assert.equal(inboxSection({ type: 'sharing' }), 'Sharing');
+  assert.equal(inboxSection({ type: 'board_activity' }), 'Boards');
+  assert.equal(deliveryFor('direct_message', {}, defaultPrefs, 'Online').inbox, false);
+});
+test('ticket comments inherit legacy board policies and respect explicit member settings', () => {
+  const policy = { defaults: { ticket_activity: { banner: false } }, overrides: { ticket_comment: { sound: false } } };
+  assert.deepEqual(deliveryFor('ticket_comment', policy, {...defaultPrefs, sound: true}, 'Online'),
+    { inbox: true, banner: false, sound: false });
+  policy.overrides.ticket_comment.banner = true;
+  assert.equal(deliveryFor('ticket_comment', policy, {...defaultPrefs, events: {ticket_comment: { banner: false }}}, 'Online').banner, false);
+});
+
+test('per-person exceptions take precedence over role and workspace delivery rules', () => {
+  const policy = { defaults: { meeting_call: { banner: true } }, group: { meeting_call: { banner: false } } };
+  assert.equal(deliveryFor('meeting_call', policy, defaultPrefs, 'Online').banner, false);
+  policy.overrides = { meeting_call: { banner: true } };
+  assert.deepEqual(deliveryFor('meeting_call', policy, defaultPrefs, 'Online'), { inbox: false, banner: true, sound: false });
 });

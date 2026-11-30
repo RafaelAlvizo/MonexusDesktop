@@ -46,14 +46,23 @@ $releaseVersion = if ($env:MONEXUS_RELEASE_VERSION) { $env:MONEXUS_RELEASE_VERSI
 if ($releaseVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
 $versionSource = Join-Path $output ('version-' + [guid]::NewGuid().ToString('N') + '.cs')
 [IO.File]::WriteAllText($versionSource, ('internal static class BuildVersion { public const string Value = "' + $releaseVersion + '"; }'))
+# Ship the monitor independently. Only its expected checksum is compiled into the host.
+$buddy = Join-Path $release 'Monexus-Performance-Buddy.exe'
+& $compiler @baseArgs "/out:$buddy" (Join-Path $rootPath 'plugins\PerformanceBuddy.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Performance Buddy compilation failed.' }
+$hash = [Security.Cryptography.SHA256]::Create()
+try { $buddyHash = [BitConverter]::ToString($hash.ComputeHash([IO.File]::ReadAllBytes($buddy))).Replace('-','') } finally { $hash.Dispose() }
+$catalog = Join-Path $output ('catalog-' + [guid]::NewGuid().ToString('N') + '.cs')
+[IO.File]::WriteAllText($catalog, ('internal static class BuddyPackage { public const string Hash = "' + $buddyHash + '"; }'))
+$pluginHost = Join-Path $rootPath 'desktop\PluginLibrary.cs'
 $hostArgs = @("/out:$stage\Monexus.exe",$versionSource,"/r:$stage\Microsoft.Web.WebView2.Core.dll","/r:$stage\Microsoft.Web.WebView2.WinForms.dll",'/r:System.Web.Extensions.dll',"/r:$framework\System.Runtime.WindowsRuntime.dll","/r:$($facade.FullName)","/r:$winmd\Windows.Foundation.winmd","/r:$winmd\Windows.UI.winmd","/r:$winmd\Windows.Data.winmd","$rootPath\desktop\Host.cs")
-& $compiler @baseArgs @hostArgs (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\PresenterControls.cs')
+& $compiler @baseArgs @hostArgs $catalog $pluginHost '/r:System.Net.Http.dll' (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\PresenterControls.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Windows host compilation failed.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $payload = Join-Path $output ('payload-' + [guid]::NewGuid().ToString('N') + '.zip')
 [IO.Compression.ZipFile]::CreateFromDirectory($stage,$payload,[IO.Compression.CompressionLevel]::Optimal,$false)
 $installer = Join-Path $release 'Monexus-Workspace-Setup-x64.exe'
 $setupArgs = @("/out:$installer",$versionSource,'/r:System.Web.Extensions.dll',"/resource:$payload,payload",'/r:Microsoft.CSharp.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll',"$rootPath\desktop\Setup.cs")
-& $compiler @baseArgs @setupArgs "/resource:$bootstrapper,webview2-installer" "/win32manifest:$rootPath\desktop\setup.manifest" (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\InstallerShortcuts.cs') (Join-Path $rootPath 'desktop\WebViewPrerequisite.cs') (Join-Path $rootPath 'desktop\SetupWizard.cs')
+& $compiler @baseArgs @setupArgs $catalog $pluginHost '/r:System.Net.Http.dll' "/resource:$bootstrapper,webview2-installer" "/win32manifest:$rootPath\desktop\setup.manifest" (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\InstallerShortcuts.cs') (Join-Path $rootPath 'desktop\WebViewPrerequisite.cs') (Join-Path $rootPath 'desktop\SetupWizard.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
 Get-Item $installer | Select-Object FullName,Length

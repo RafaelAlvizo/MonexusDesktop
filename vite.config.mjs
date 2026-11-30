@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd()),
@@ -8,6 +9,8 @@ export default defineConfig(({ mode, command }) => {
       ? ' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*'
       : '');
   return {
+    define: { __MONEXUS_VERSION__: JSON.stringify(process.env.MONEXUS_RELEASE_VERSION ||
+      JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version) },
     plugins:
       command === 'build'
         ? [

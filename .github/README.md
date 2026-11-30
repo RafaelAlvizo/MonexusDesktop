@@ -13,3 +13,9 @@ This repository contains the desktop client. Company records require a verified 
 IT can run the installer with `/quiet` in the intended user's Windows session. The exit code is zero after verification succeeds. Use `/desktop` or `/nodesktop` for the launcher and `/update-shortcut` or `/no-update-shortcut` for the updater. Setup remembers these choices for future updates. Reports are saved in the user's Monexus data folder under `Setup logs`, with the Windows temporary folder as a fallback.
 
 To build locally on Windows x64, install Node.js 22 and run `npm ci` followed by `npm run installer`. The Windows build uses .NET Framework 4.8 and the system WebView2 runtime.
+
+## Preparing an update
+
+Edit the headings and bullets in [RELEASE_NOTES.md](../RELEASE_NOTES.md) before shipping each desktop version. The first launch after an upgrade shows these notes with the installed build number. Users can reopen them from **Inbox → Updates**.
+
+The Windows build produces the installer and a separate Performance Buddy executable. Publish both assets from the same build. Users install Buddy from **Plugin library**. For a local or offline install, keep the matching plugin executable next to the installer when running setup.

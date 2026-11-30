@@ -22,6 +22,21 @@ internal class WorkspaceWindow : Form {
     readonly EventWaitHandle showEvent;
     RegisteredWaitHandle showWait;
     bool quitting;
+    string notificationAccount = "";
+    static readonly System.Text.RegularExpressions.Regex NoticeAddress = new System.Text.RegularExpressions.Regex(
+        @"^monexus-workspace:notice/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,400})$");
+    void OpenPendingNotice() {
+        if (notificationAccount == "" || view == null || view.CoreWebView2 == null) return;
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(InstallPaths.UninstallKey, true)) {
+            if (key == null) return;
+            var match = NoticeAddress.Match(Convert.ToString(key.GetValue("PendingNotice")));
+            if (!match.Success) return;
+            key.DeleteValue("PendingNotice", false);
+            if (match.Groups[1].Value == notificationAccount)
+                view.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {
+                    kind="open_notification", account=notificationAccount, signal=match.Groups[2].Value }));
+        }
+    }
     int unread;
     Icon badgeIcon;
     const int OverlaySlot=18;
@@ -161,6 +176,10 @@ internal class WorkspaceWindow : Form {
             MessageBox.Show("Monexus setup is running. Open the workspace when setup finishes.", "Monexus Workspace");
             return 1;
         }
+        foreach (var argument in args) if (NoticeAddress.IsMatch(argument)) {
+            using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(InstallPaths.UninstallKey, true))
+                if (key != null) key.SetValue("PendingNotice", argument);
+        }
         bool first;
         using(var signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Monexus.Workspace.Show", out first)) {
             if(!first) { signal.Set(); if (report != null) report.Write("Activated the existing Monexus window."); return 0; }
@@ -182,7 +201,7 @@ internal class WorkspaceWindow : Form {
         FormClosing+=(s,e)=>{if(!quitting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
         FormClosed+=(s,e)=>{if(showWait!=null)showWait.Unregister(null);tray.Visible=false;tray.Dispose();};
     }
-    void RestoreWorkspace(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();}
+    void RestoreWorkspace(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();OpenPendingNotice();}
     static void ConfigureView(CoreWebView2 core) {
         core.Settings.AreDevToolsEnabled=false;
         core.Settings.AreHostObjectsAllowed=false;
@@ -417,7 +436,14 @@ internal class WorkspaceWindow : Form {
             var meetingAlarm = new System.Windows.Forms.Timer();
             meetingAlarm.Tick += (s,e) => {meetingAlarm.Stop();core.PostWebMessageAsJson("{\"kind\":\"meeting_clock\"}");};
             FormClosed += (s,e) => meetingAlarm.Dispose();
-            core.WebMessageReceived+=(s,e)=>{
+            PluginLibrary plugins=null;
+            Action<string> reportPlugin = error => {
+                if (!IsDisposed && plugins != null) core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(plugins.State(error)));
+            };
+            plugins = new PluginLibrary(this, () => reportPlugin(""));
+            FormClosed += (s,e) => plugins.Dispose();
+            plugins.Restore();
+            core.WebMessageReceived+=async (s,e)=>{
                 if(!Local(e.Source))return;
                 try {
                     var msg=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
@@ -429,6 +455,19 @@ internal class WorkspaceWindow : Form {
                         double delay=Convert.ToDouble(msg["delay"]);
                         if(delay>0){meetingAlarm.Interval=(int)Math.Min(Int32.MaxValue,Math.Ceiling(delay));meetingAlarm.Start();}
                     }
+                    if(command=="performance_plugin"){
+                        try {
+                            await plugins.Change(Convert.ToString(msg["action"]),
+                                msg.ContainsKey("minutes") ? Convert.ToInt32(msg["minutes"]) : 5,
+                                msg.ContainsKey("floating") && Convert.ToBoolean(msg["floating"]));
+                            reportPlugin("");
+                        } catch(Exception error) { reportPlugin(error.Message); }
+                    }
+                    if(command=="release_status"){
+                        using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(InstallPaths.UninstallKey))
+                            core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="release_status",
+                                upgraded=key!=null && Equals(key.GetValue("UpdatedTo"),BuildVersion.Value)}));
+                    }
                     if(command=="update"){
                         string setup=Path.Combine(InstallPaths.Root,"MonexusSetup.exe");
                         if(File.Exists(setup))InstallPaths.StartInstalledExecutable(setup,"/update");
@@ -439,11 +478,15 @@ internal class WorkspaceWindow : Form {
                     if(command=="tray")Hide();
                     if(command=="restore")RestoreWorkspace();
                     if(command=="window_state")core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="window_state",visible=Visible,minimized=WindowState==FormWindowState.Minimized}));
+                    if(command=="notifications_ready"){notificationAccount=Convert.ToString(msg["account"]);OpenPendingNotice();}
                     if(command=="deliver_notification"){
                         bool sound=Convert.ToBoolean(msg["sound"]),banner=Convert.ToBoolean(msg["banner"]);
                         string title=Convert.ToString(msg["title"]),body=Convert.ToString(msg["body"]);
+                        string signal=msg.ContainsKey("signal") ? Convert.ToString(msg["signal"]) : "";
+                        string launch=msg.ContainsKey("account") ? "monexus-workspace:notice/"+msg["account"]+"/"+signal : "";
+                        if(!NoticeAddress.IsMatch(launch))launch="monexus-workspace:open";
                         if(banner && (!Visible || WindowState==FormWindowState.Minimized || GetForegroundWindow()!=Handle)){
-                            try { Banner(title,body,sound); core.PostWebMessageAsJson("{\"kind\":\"notification_delivery\",\"method\":\"windows\",\"accepted\":true}"); }
+                            try { Banner(title,body,sound,launch); core.PostWebMessageAsJson("{\"kind\":\"notification_delivery\",\"method\":\"windows\",\"accepted\":true}"); }
                             catch (Exception error) {
                                 core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="notification_delivery",method="windows",accepted=false,hresult=error.HResult}));
                                 throw;
@@ -451,7 +494,7 @@ internal class WorkspaceWindow : Form {
                         }
                         else {
                             if(banner && !(msg.ContainsKey("foregroundHandled") && Convert.ToBoolean(msg["foregroundHandled"])))
-                                core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="workspace_banner",title,body}));
+                                core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="workspace_banner",title,body,signal}));
                             if(sound)System.Media.SystemSounds.Asterisk.Play();
                             core.PostWebMessageAsJson("{\"kind\":\"notification_delivery\",\"method\":\"in-app\",\"accepted\":true}");
                         }
@@ -492,9 +535,9 @@ internal class WorkspaceWindow : Form {
     }
     static bool Local(string address){Uri u;return Uri.TryCreate(address,UriKind.Absolute,out u)&&u.GetLeftPart(UriPartial.Authority)==Origin;}
     static void OpenWeb(string address){Uri u;if(Uri.TryCreate(address,UriKind.Absolute,out u)&&(u.Scheme=="https"||u.Scheme=="http")&&String.IsNullOrEmpty(u.UserInfo))Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});}
-    static void Banner(string title,string body,bool sound){
+    static void Banner(string title,string body,bool sound,string launch="monexus-workspace:open"){
         var xml=new XmlDocument();
-        xml.LoadXml("<toast activationType=\"protocol\" launch=\"monexus-workspace:open\"><visual><binding template=\"ToastGeneric\"><text/><text/></binding></visual>"+(sound?"":"<audio silent=\"true\"/>")+"</toast>");
+        xml.LoadXml("<toast activationType=\"protocol\" launch=\""+launch+"\"><visual><binding template=\"ToastGeneric\"><text/><text/></binding></visual>"+(sound?"":"<audio silent=\"true\"/>")+"</toast>");
         var nodes=xml.GetElementsByTagName("text");nodes[0].InnerText=title;nodes[1].InnerText=body;
         ToastNotificationManager.CreateToastNotifier(AppId).Show(new ToastNotification(xml));
     }

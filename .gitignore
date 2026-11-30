@@ -34,3 +34,7 @@
 !/package-lock.json
 !/index.html
 !/vite.config.mjs
+!/RELEASE_NOTES.md
+!/AGENTS.md
+!/plugins/
+!/plugins/*.cs

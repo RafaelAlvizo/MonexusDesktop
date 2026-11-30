@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Layers3, Presentation,
+  Layers3, Presentation, Puzzle, SquarePen,
   PanelsTopLeft,
   MessagesSquare,
   Inbox,
@@ -29,10 +29,11 @@ import {
 } from 'lucide-react';
 import '@fontsource-variable/inter/wght.css';
 import './style.css';
+import { releaseVersion, releaseSections } from './releaseNotes.mjs';
 
 import { QuickActions, useNavigationOrder } from './Navigation.jsx';
 import { desktop, nativeAction } from './native.mjs';
-import { defaultPrefs, isAdmin } from '../functions/core/model.mjs';
+import { defaultPrefs, isAdmin, deliveryAudience } from '../functions/core/model.mjs';
 import {
   Avatar,
   Btn,
@@ -47,6 +48,7 @@ import {
 import Board from './views/Board.jsx';
 import Directory from './views/Directory.jsx';
 const Admin = lazy(() => import('./views/Admin.jsx')),
+  Plugins = lazy(() => import('./views/Plugins.jsx')),
   Channels = lazy(() => import('./views/Channels.jsx')),
   FigmaResource = lazy(() => import('./views/Figma.jsx')),
   Meetings = lazy(() => import('./views/Meetings.jsx')),
@@ -71,6 +73,7 @@ const nav = [
   ['figma', 'Figma', FigmaIcon],
   ['canvas', 'Whiteboards', Presentation],
   ['eod', 'EOD', CalendarCheck],
+  ['plugins', 'Plugin library', Puzzle],
 ];
 const windowViews = new Set(['notes', 'meetings', 'docs', 'drive', 'vault', 'channels']);
 const windowParams = new URLSearchParams(location.search);
@@ -161,7 +164,8 @@ function SignIn({ onClose, connect }) {
     </Modal>
   );
 }
-function App() {
+function App({ showRelease }) {
+  const [compose, setCompose] = useState(null), [sharedItem, setSharedItem] = useState(null);
   const [profileId, setProfileId] = useState('');
   const [meetingRequest, requestMeeting] = useState(null);
   const [inMeeting, setInMeeting] = useState(false);
@@ -179,7 +183,7 @@ function App() {
     [channelId, setChannelId] = useState(''),
     [inboxMessage, setInboxMessage] = useState(null);
   const presence = useRef('Online'),
-    settings = useRef(prefs);
+    settings = useRef(prefs), navigation = useRef(0);
   settings.current = prefs;
   const timer = useRef(),
     mounted = useRef(true),
@@ -191,7 +195,7 @@ function App() {
   };
   const navigateOrder = useNavigationOrder(api, tell);
   const [contributions, setContributions] = useState({}),
-    [unread, setUnread] = useState(0);
+    [unread, setUnread] = useState(0), [policy, setPolicy] = useState(null), [policyError, setPolicyError] = useState('');
   useEffect(() => api?.watchContributions(setContributions, tell), [api]);
   useEffect(() => {
     setUnread(0);
@@ -217,6 +221,8 @@ function App() {
     restore.current++;
     if (!detached) localStorage.removeItem('monexus.live');
     setProfileId('');
+    navigation.current++;
+    setCompose(null); setSharedItem(null); setNotice('');
     setChannelId('');
     setSpace({ members: [], boards: [] });
     setApi(null);
@@ -276,6 +282,11 @@ function App() {
   const me = space.members.find((m) => m.id === api?.uid),
     boards = navigateOrder.sorted(space.boards, 'Boards', (b) => b.id),
     board = boards.find((b) => b.id === activeBoard) || boards[0];
+  useEffect(() => {
+    setPolicy(null); setPolicyError('');
+    if (!me) return;
+    return api.watchDeliveryPolicy(deliveryAudience(me), p => { setPolicy(p); setPolicyError(''); }, e => setPolicyError(e.message));
+  }, [api, me?.role]);
   const profile = space.members.find(person => person.id === profileId);
   function popOut(view, params = {}, name = '') {
     const url = new URL(location.pathname, location.origin);
@@ -346,11 +357,11 @@ function App() {
             title: e.title,
             body: e.body,
             banner: !!e.banner && p.banners,
-            sound: !!e.sound && p.sound,
+            sound: !!e.sound && p.sound, account: api.uid, signal: e.id,
           });
           return;
         }
-        if (e.banner && p.banners) tell({kind:'workspace_banner',title:e.title,body:e.body});
+        if (e.banner && p.banners) tell({kind:'workspace_banner',title:e.title,body:e.body,signal:e.id});
         if (e.sound && p.sound) {
           try {
             const ctx = new AudioContext(),
@@ -368,8 +379,10 @@ function App() {
     [api],
   );
   const go = (v) => {
+      navigation.current++;
       setView(v);
       setInboxMessage(null);
+      setSharedItem(null);
       if (api && !detached) localStorage.setItem('monexus.resource.' + api.uid, v);
       if(v==='eod')setEodDate({day:''});
       setRail(false);
@@ -380,17 +393,38 @@ function App() {
       go('boards');
     };
   const openNotice = (n) => {
-    if (n.eodDay) {go('eod');setEodDate({day:n.eodDay});}
+    if (['notes', 'canvas', 'drive', 'docs'].includes(n.resource)) { go(n.resource); setSharedItem(n.item); }
+    else if (n.eodDay) {go('eod');setEodDate({day:n.eodDay});}
     else if (n.board) {
+      go('boards');
       selectBoard(n.board);
       setJump(n.ticket);
-      setView('boards');
     } else if (n.channel) {
       setChannelId(n.channel);
       go('channels');
       setInboxMessage(n.message ? { channel: n.channel, id: n.message } : null);
     }
   };
+  const openSignal = async signal => {
+    const token = ++navigation.current;
+    try {
+      const n = await api.command('notification.detail', { id: signal });
+      if (token !== navigation.current) return;
+      if (n) {
+        if (n.board || n.channel || n.resource || n.eodDay) openNotice(n);
+        else go('inbox');
+      } else tell('This notification is no longer available.');
+    } catch (e) { if (token === navigation.current) tell(e); }
+  };
+  useEffect(() => {
+    if (!desktop || !me || detached) return;
+    const receive = e => {
+      if (e.data?.kind === 'open_notification' && e.data.account === api.uid) openSignal(e.data.signal);
+    };
+    desktop.addEventListener('message', receive);
+    nativeAction('notifications_ready', { account: api.uid });
+    return () => { desktop.removeEventListener('message', receive); nativeAction('notifications_ready', { account: '' }); };
+  }, [api, me?.id]);
   const title =
     nav.find((n) => n[0] === view)?.[1] ||
     (view === 'directory'
@@ -404,7 +438,7 @@ function App() {
     (r) => r[0],
   );
   const shared = {
-    contributions,
+    contributions, policy, policyError,
     api,
     me,
     members: space.members,
@@ -580,6 +614,7 @@ function App() {
                 Update
               </Btn>
             )}
+            <Btn icon={SquarePen} onClick={() => setCompose({})}>New message</Btn>
             <IconButton
               icon={Inbox}
               label="Notification inbox"
@@ -619,18 +654,20 @@ function App() {
           ) : view === 'admin' && isAdmin(me) ? (
             <Admin {...shared} navigate={go} />
           ) : view === 'inbox' ? (
-            <InboxPage {...shared} open={openNotice} />
+            <InboxPage {...shared} open={openNotice} showRelease={showRelease} />
+          ) : view === 'plugins' ? (
+            <Plugins/>
           ) : view === 'figma' ? (
             <FigmaResource {...shared} />
           ) : view === 'canvas' ? (
-            <Canvas {...shared} />
+            <Canvas key={sharedItem} {...shared} initialId={sharedItem} />
           ) : view === 'notes' ? (
-            <Notes {...shared} initialNote={detached && windowParams.get('note')}
-              initialScope={detached && windowParams.get('scope')} popOut={detached ? null : popOut} />
+            <Notes {...shared} key={sharedItem} initialNote={sharedItem || (detached && windowParams.get('note'))}
+              initialScope={sharedItem ? 'shared' : detached && windowParams.get('scope')} popOut={detached ? null : popOut} />
           ) : view === 'vault' ? (
             <Vault {...shared} />
           ) : ['docs', 'drive', 'links'].includes(view) ? (
-            <Resources key={view} {...shared} area={view} />
+            <Resources key={view + (sharedItem || '')} {...shared} area={view} sharedId={sharedItem} />
           ) : null}
         </Suspense>
         <Suspense fallback={null}>
@@ -661,7 +698,7 @@ function App() {
             showing={view === 'channels'}
             meeting={(ch, mode) => requestMeeting({ ch, mode })}
             selected={channelId}
-            inboxMessage={inboxMessage}
+            compose={compose} closeCompose={() => setCompose(null)} inboxMessage={inboxMessage}
             initialPeer={detached ? windowParams.get('peer') : ''}
             popOut={detached ? null : popOut}
             onSelect={(id) => {
@@ -677,6 +714,11 @@ function App() {
           <div><h3>{profile.name}</h3><p>{profile.email}</p>
             <span className="chip neutral">{profile.role}</span></div>
         </div>
+        {profile.id !== me.id && profile.active && <footer><Btn kind="primary" icon={SquarePen} onClick={() => {
+          setProfileId('');
+          if (detached && detached !== 'channels') popOut('channels', { peer: profile.id }, profile.name);
+          else setCompose({ peer: profile.id });
+        }}>Message {profile.name}</Btn></footer>}
       </Modal>}
       {showAuth && (
         <SignIn onClose={() => authDialog(false)} connect={connect} />
@@ -698,6 +740,7 @@ function App() {
             <div className="notice-message">
               <strong>{notice.title}</strong>
               <p>{notice.body}</p>
+              {notice.signal && <button className="text-btn" onClick={() => { setNotice(''); openSignal(notice.signal); }}>Open</button>}
             </div>
           ) : (
             notice
@@ -713,10 +756,33 @@ function App() {
     </div>
   );
 }
+function Workspace() {
+  const [release, show] = useState(false);
+  useEffect(() => {
+    if (detached) return;
+    const key = 'monexus.release.seen';
+    function check(upgraded) {
+      const previous = localStorage.getItem(key);
+      if (previous !== releaseVersion && (previous || upgraded)) show(true);
+      localStorage.setItem(key, releaseVersion);
+    }
+    if (!desktop) { check(false); return; }
+    const receive = e => { if (e.data?.kind === 'release_status') check(e.data.upgraded); };
+    desktop.addEventListener('message', receive);
+    nativeAction('release_status');
+    return () => desktop.removeEventListener('message', receive);
+  }, []);
+  return <><App showRelease={() => show(true)}/>{release && <Modal className="release-dialog" title="What’s new in Monexus" subtitle={'Installed version '+releaseVersion} onClose={() => show(false)}>
+    <div className="form-body release-notes">
+      {releaseSections.map(section => <section key={section.title}><h3>{section.title}</h3><ul>
+        {section.items.map(item => <li key={item}>{item}</li>)}</ul></section>)}</div>
+    <footer><small>Find these notes in Inbox → Updates.</small><Btn kind="primary" onClick={() => show(false)}>Got it</Btn></footer>
+  </Modal>}</>;
+}
 function SetupCheck() {
   useEffect(() => { window.chrome?.webview?.postMessage('monexus-setup-ready'); }, []);
   return <main>Monexus Workspace</main>;
 }
 createRoot(document.getElementById('root')).render(
-  windowParams.get('setup-check') === '1' ? <SetupCheck /> : <App />,
+  windowParams.get('setup-check') === '1' ? <SetupCheck /> : <Workspace />,
 );

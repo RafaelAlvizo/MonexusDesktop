@@ -213,9 +213,11 @@ internal static class Setup {
         progress(0, "Checking your installation folder and running apps.");
         if(Process.GetProcessesByName("Monexus").Any(p=>p.SessionId==Process.GetCurrentProcess().SessionId))
             throw new IOException("Save your work and choose Quit Monexus Workspace in the system tray before installing.");
+        bool upgraded = false;
         using (var key = Registry.CurrentUser.OpenSubKey(UninstallKey)) {
             report.Write("Requested action: " + options.Action + "; previously installed version: " + (key == null ? "none" : Convert.ToString(key.GetValue("DisplayVersion"))));
             Version existing;
+            upgraded = key != null && System.Version.TryParse(key.GetValue("DisplayVersion") as string, out existing) && existing < new Version(Version);
             if (key != null && System.Version.TryParse(key.GetValue("DisplayVersion") as string, out existing) && existing > new Version(Version))
                 throw new IOException("A newer version is already installed. Use the latest Monexus installer.");
         }
@@ -273,8 +275,10 @@ internal static class Setup {
             ApplyShortcut(DesktopShortcut, options.Desktop, exe, "", "Monexus Workspace", Id, missing);
             ApplyShortcut(UpdateShortcut, options.UpdateDesktop, setup, "/update", "Update Monexus Workspace", null, missing);
             using(var k=Registry.CurrentUser.CreateSubKey(@"Software\Classes\AppUserModelId\"+Id)){k.SetValue("DisplayName",Product);k.SetValue("CustomActivator","{DC295354-75BA-4CEC-849B-1768E030278B}");k.SetValue("IconUri",Path.Combine(versionDir,"Monexus.png"));}
-            using(var k=Registry.CurrentUser.CreateSubKey(@"Software\Classes\monexus-workspace")){k.SetValue("","URL:Monexus Workspace");k.SetValue("URL Protocol","");using(var action=k.CreateSubKey(@"shell\open\command"))action.SetValue("","\""+exe+"\"");}
+            using(var k=Registry.CurrentUser.CreateSubKey(@"Software\Classes\monexus-workspace")){k.SetValue("","URL:Monexus Workspace");k.SetValue("URL Protocol","");using(var action=k.CreateSubKey(@"shell\open\command"))action.SetValue("","\""+exe+"\" \"%1\"");}
             using(var k=Registry.CurrentUser.CreateSubKey(UninstallKey)){
+                if (upgraded) k.SetValue("UpdatedTo", Version);
+                k.SetValue("PackageFolder", Path.GetDirectoryName(Application.ExecutablePath));
                 k.SetValue("DisplayName",Product);k.SetValue("DisplayVersion",Version);k.SetValue("UpdateSource",setup);k.SetValue("Publisher","Monexus");k.SetValue("DisplayIcon",exe);k.SetValue("InstallLocation",Root);k.SetValue("UninstallString","\""+setup+"\" /uninstall");
                 k.SetValue("DesktopShortcut",options.Desktop ? 1 : 0);k.SetValue("UpdateShortcut",options.UpdateDesktop ? 1 : 0);
             }
@@ -311,6 +315,7 @@ internal static class Setup {
         }
     }
     static void Uninstall(){
+        PluginLibrary.RemoveFiles();
         var app=Path.Combine(Root,"app-"+Version);
         foreach(var name in PayloadNames()){var f=Path.Combine(app,name);if(File.Exists(f))File.Delete(f);}
         if(Directory.Exists(app)){var dirs=Directory.GetDirectories(app,"*",SearchOption.AllDirectories);Array.Sort(dirs,(a,b)=>b.Length.CompareTo(a.Length));foreach(var d in dirs)if(Directory.GetFileSystemEntries(d).Length==0)Directory.Delete(d);if(Directory.GetFileSystemEntries(app).Length==0)Directory.Delete(app);}

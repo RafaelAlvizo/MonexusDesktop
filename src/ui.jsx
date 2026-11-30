@@ -67,6 +67,7 @@ export function Modal({
   onClose,
   wide = false,
   drawer = false,
+  className = '',
 }) {
   const ref = useRef(null),
     closeRef = useRef(onClose);
@@ -116,7 +117,7 @@ export function Modal({
       }}
     >
       <section
-        className={'modal ' + (wide ? 'wide ' : '') + (drawer ? 'drawer' : '')}
+        className={'modal ' + (wide ? 'wide ' : '') + (drawer ? 'drawer ' : '') + className}
         role="dialog"
         aria-modal="true"
         aria-label={title}

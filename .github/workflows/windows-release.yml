@@ -102,10 +102,14 @@ jobs:
         shell: pwsh
         run: |
           Get-ChildItem "$env:LOCALAPPDATA/Monexus/Setup logs" -Filter '*.txt' -ErrorAction SilentlyContinue | Get-Content
+      - run: Copy-Item RELEASE_NOTES.md release/RELEASE_NOTES.md
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
-          path: release/Monexus-Workspace-Setup-x64.exe
+          path: |
+            release/Monexus-Workspace-Setup-x64.exe
+            release/Monexus-Performance-Buddy.exe
+            release/RELEASE_NOTES.md
           if-no-files-found: error
   upgrade:
     needs: build
@@ -156,5 +160,5 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already published."
           else
-            gh release create "$RELEASE_TAG" Monexus-Workspace-Setup-x64.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Monexus Workspace ${RELEASE_TAG#v}" --notes "Windows x64 installer built from $GITHUB_SHA." --latest
+            gh release create "$RELEASE_TAG" Monexus-Workspace-Setup-x64.exe Monexus-Performance-Buddy.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Monexus Workspace ${RELEASE_TAG#v}" --notes-file RELEASE_NOTES.md --latest
           fi

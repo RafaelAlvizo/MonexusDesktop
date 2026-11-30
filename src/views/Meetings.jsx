@@ -19,7 +19,7 @@ import {
   useLoad,
   Tabs,
 } from '../ui.jsx';
-import { newId } from '../../functions/core/model.mjs';
+import { newId, deliveryFor } from '../../functions/core/model.mjs';
 import { desktop, nativeAction, reserveCallWindow } from '../native.mjs';
 import Call from './Call.jsx';
 import { getMeetingRingtone, meetingSoundEnabled, ringMeeting } from '../meetingAudio.mjs';
@@ -321,7 +321,7 @@ export default function Meetings({
   me,
   members,
   tell,
-  prefs,
+  prefs, policy,
   visible,
   hub,
   request,
@@ -400,9 +400,12 @@ export default function Meetings({
   const seen = (id, phase) =>
     'monexus.meeting.' + me.id + '.' + id + '.' + phase;
   useEffect(() => {
-    if (!reminders || ['Do Not Disturb', 'Offline'].includes(prefs.presence)) return;
+    if (!policy || !reminders || ['Do Not Disturb', 'Offline'].includes(prefs.presence)) return;
     for (const m of rooms) {
       if (m.ended || now >= m.end || (m.instant && m.host === me.id)) continue;
+      const mode = deliveryFor(m.instant ? 'meeting_call' : 'meeting_reminder', policy,
+        { ...prefs, sound: true }, prefs.presence);
+      if (!mode.sound && !mode.banner) continue;
       const remaining = m.start - now;
       if (remaining > 5 * minute) continue;
       const phase = remaining > 0 ? 'soon' : 'open',
@@ -424,17 +427,17 @@ export default function Meetings({
         nativeAction('deliver_notification', {
           title,
           body: m.title,
-          banner: prefs.banners !== false,
+          banner: mode.banner,
           foregroundHandled: phase === 'open',
-          sound: phase === 'soon' && !m.instant && !!prefs.sound,
+          sound: phase === 'soon' && !m.instant && !!prefs.sound && mode.sound,
         });
       if (phase === 'open') {
         setInvite(m.id);
-        if (desktop && prefs.banners !== false && prefs.presence === 'Online') nativeAction('restore');
+        if (desktop && mode.banner && prefs.presence === 'Online') nativeAction('restore');
         break;
-      } else if (!desktop) tell(title + ' · ' + m.title);
+      } else if (!desktop && mode.banner) tell(title + ' · ' + m.title);
     }
-  }, [rooms, now, call, invite, me.id, prefs, reminders]);
+  }, [rooms, now, call, invite, me.id, prefs, policy, reminders]);
   function openMeeting(m) {
     reserveCallWindow(m.id, m.title).open();
     localStorage.setItem(seen(m.id, 'open'), '1');
@@ -470,7 +473,9 @@ export default function Meetings({
   const incoming = rooms.find(
     (x) => x.id === invite && !x.ended && x.end > now && (!x.instant || x.start + minute > now),
   );
-  const audible = meetingSoundEnabled(me.id, 'ringtone') && !['Offline', 'Do Not Disturb'].includes(prefs.presence);
+  const incomingMode = deliveryFor(incoming?.instant ? 'meeting_call' : 'meeting_reminder', policy,
+    { ...prefs, sound: true }, prefs.presence);
+  const audible = !!policy && incomingMode.sound && meetingSoundEnabled(me.id, 'ringtone') && !['Offline', 'Do Not Disturb'].includes(prefs.presence);
   const ringtone = getMeetingRingtone(me.id);
   useEffect(() => {
     if (!incoming || !audible || call || !window.AudioContext) return;
@@ -605,7 +610,7 @@ export default function Meetings({
           }}
         />
       )}
-      {incoming && prefs.banners !== false && !['Offline', 'Do Not Disturb'].includes(prefs.presence) &&
+      {incoming && policy && incomingMode.banner && !['Offline', 'Do Not Disturb'].includes(prefs.presence) &&
         !call &&
         createPortal(
           <div

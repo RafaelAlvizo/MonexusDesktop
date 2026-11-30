@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { subscribeWithFallback } from './realtime.mjs';
-import { aggregatePresence, defaultPrefs, onlineMode, presenceExpiresAt, withPause } from '../functions/core/model.mjs';
+import { aggregatePresence, inboxSection, defaultPrefs, onlineMode, presenceExpiresAt, withPause } from '../functions/core/model.mjs';
 import {
   getAuth,
   createUserWithEmailAndPassword,
@@ -168,6 +168,19 @@ async function getWorkspace(user) {
       const ideas = f.collection(db, 'boards', board, 'ideas');
       return f.onSnapshot(f.query(ideas, f.orderBy('at', 'desc'), f.limit(count + 1)),
         snap => update(snap.docs.slice(0, count).map(doc => doc.data()), snap.size > count), fail);
+    },
+    watchDeliveryPolicy(audience, update, fail) {
+      const policy = {};
+      function watch(key, path) {
+        return f.onSnapshot(f.doc(db, ...path), snap => {
+          policy[key] = snap.data() || {};
+          if (policy.defaults && policy.group && policy.overrides) update({ ...policy });
+        }, fail);
+      }
+      const defaults = watch('defaults', ['config', 'delivery']);
+      const group = watch('group', ['config', 'delivery-' + audience]);
+      const overrides = watch('overrides', ['members', uid, 'private', 'policy']);
+      return () => { defaults(); group(); overrides(); };
     },
     watchSettings(update, fail) {
       return f.onSnapshot(f.doc(db, 'members', uid, 'private', 'settings'),
@@ -387,15 +400,14 @@ async function getWorkspace(user) {
         f.query(
           f.collection(db, 'members', uid, 'inbox'),
           f.where('read', '==', false),
-          f.limit(100),
         ),
-        (snap) => cb(snap.size),
+        (snap) => cb(Math.min(100, snap.docs.filter(d => inboxSection(d.data())).length)),
         fail,
       );
     },
     watchInbox(cb, fail) {
       return f.onSnapshot(f.query(f.collection(db, 'members', uid, 'inbox'),
-        f.orderBy('at', 'desc'), f.limit(40)), cb, fail);
+        f.orderBy('at', 'desc'), f.limit(40)), snap => cb(snap.docs.map(d => d.data()).filter(inboxSection)), fail);
     },
     watchUnreadConversations(cb, fail) {
       return f.onSnapshot(f.query(f.collection(db, 'members', uid, 'conversationActivity'),
@@ -516,7 +528,7 @@ async function getWorkspace(user) {
               seen.add(change.doc.id);
               const e = change.doc.data();
               if (Date.now() - e.at < 120000) {
-                if (e.message || e.board)
+                if (e.message || e.board || e.type === 'sharing')
                   command('notification.detail', { id: e.id })
                     .then((n) => {
                       if (n && live) cb(n);

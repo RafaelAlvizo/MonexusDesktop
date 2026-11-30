@@ -212,7 +212,7 @@ function Editor({
     </Modal>
   );
 }
-export default function Resources({ api, me, members, area, contributions }) {
+export default function Resources({ api, me, members, area, contributions, sharedId }) {
   const [scope, setScope] = useState(() =>
       sessionStorage.getItem('monexus.links.' + me.id) === 'personal'
         ? 'personal'
@@ -235,9 +235,20 @@ export default function Resources({ api, me, members, area, contributions }) {
     [moving, setMoving] = useState(null),
     [editing, edit] = useState(undefined),
     [remove, confirm] = useState(null),
+    [invitation, setInvitation] = useState(null),
     [dragging, setDragging] = useState(false),
     [dropStatus, setDropStatus] = useState(''),
     job = useJob();
+  React.useEffect(() => {
+    if (!sharedId) return;
+    let active = true;
+    api.command('library.shared', {id: sharedId}).then(n => {
+      if (!active) return;
+      if (n.kind === 'folder') path([n]);
+      else setInvitation(n);
+    }).catch(e => { if (active) job.setError(e.message); });
+    return () => { active = false; };
+  }, [api, sharedId]);
   const folder = folders.at(-1)?.id || '',
     links = area === 'links',
     page = usePages(
@@ -338,6 +349,13 @@ export default function Resources({ api, me, members, area, contributions }) {
             {dropStatus || ('Drop ' + (canUpload && canLink ? 'files or links' : canUpload ? 'files' : 'links') + ' here')}
           </small>}
         </div>
+        {invitation && <Modal title={invitation.name} subtitle="Shared with you" onClose={() => setInvitation(null)}>
+          <footer><Btn kind="primary" onClick={() => job.run(async () => {
+            if (invitation.kind === 'link') openLink(invitation.url);
+            else await saveFile(api, invitation.file, invitation.name);
+            setInvitation(null);
+          })}>{invitation.kind === 'link' ? 'Open link' : 'Download file'}</Btn></footer>
+          <ErrorText error={job.error}/></Modal>}
         <FileBrowser
           name={names[area]}
           uid={me.id}
