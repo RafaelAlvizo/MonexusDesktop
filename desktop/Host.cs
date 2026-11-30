@@ -75,18 +75,77 @@ internal class WorkspaceWindow : Form {
     }
     [DllImport("shell32.dll", CharSet=CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string id);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("shcore.dll")] static extern int GetProcessDpiAwareness(IntPtr process, out int awareness);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    static bool windowsScaling, switchedScaling, restartForScaling;
+    static DesktopReport report;
+
+    static string DpiMode(IntPtr process) {
+        try {
+            int mode;
+            if (GetProcessDpiAwareness(process, out mode) == 0) {
+                if (mode == 0) return "Windows-scaled";
+                if (mode == 1) return "system-aware";
+                if (mode == 2) return "per-monitor-aware";
+            }
+        } catch (DllNotFoundException) {} catch (EntryPointNotFoundException) {}
+        return "unavailable";
+    }
+
+    static bool SavedScaling(bool? value) {
+        try {
+            using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(InstallPaths.UninstallKey, value.HasValue)) {
+                if (key == null) return false;
+                if (value.HasValue) key.SetValue("WindowsScaling", value.Value ? 1 : 0);
+                return Equals(key.GetValue("WindowsScaling"), 1);
+            }
+        } catch (System.Security.SecurityException) {} catch (UnauthorizedAccessException) {} catch (IOException) {}
+        return false;
+    }
 
     [STAThread] static int Main(string[] args) {
         if (Array.Exists(args, arg => arg.Equals("/check-webview", StringComparison.OrdinalIgnoreCase))) {
             try {
-                return String.IsNullOrWhiteSpace(CoreWebView2Environment.GetAvailableBrowserVersionString(null)) ? InstallPaths.RuntimeMissing : 0;
-            } catch (WebView2RuntimeNotFoundException) { return InstallPaths.RuntimeMissing; }
+                string version = CoreWebView2Environment.GetAvailableBrowserVersionString(null);
+                Console.WriteLine("WebView2 runtime: " + version);
+                return String.IsNullOrWhiteSpace(version) ? InstallPaths.RuntimeMissing : 0;
+            } catch (WebView2RuntimeNotFoundException) { Console.WriteLine("WebView2 runtime was not found."); return InstallPaths.RuntimeMissing; }
             catch (Exception error) { return error.HResult; }
         }
-        SetProcessDPIAware();
+        bool verify = Array.IndexOf(args, "/verify-startup") >= 0;
+        bool alternate = Array.IndexOf(args, "/windows-scaling") >= 0;
+        switchedScaling = alternate || Array.IndexOf(args, "/standard-scaling") >= 0;
+        windowsScaling = switchedScaling ? alternate : !verify && SavedScaling(null);
+        // The fallback uses Windows' default scaling, like a DPI-unaware WinForms host.
+        if (!windowsScaling) SetProcessDPIAware();
         SetCurrentProcessExplicitAppUserModelID(AppId);
-        if (Array.Exists(args, arg => arg == "/verify-startup")) {
+        report = DesktopReport.FromArguments(args);
+        int result = RunWindow(args, verify);
+        if (!restartForScaling) return result;
+        string next = windowsScaling ? "/standard-scaling" : "/windows-scaling";
+        if (verify) next += " /verify-startup";
+        if (Array.IndexOf(args, "/separate-profile") >= 0) next += " /separate-profile";
+        report.Write("Retrying the same selected profile in a new process with " + (windowsScaling ? "standard scaling." : "Windows scaling."));
+        try {
+            using (var child = Process.Start(new ProcessStartInfo(Application.ExecutablePath, next + " " + report.LaunchArgument) {
+                WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory, UseShellExecute = false
+            })) {
+                if (verify) {
+                    if (child.WaitForExit(55000)) return child.ExitCode;
+                    child.Kill();
+                    throw new TimeoutException("The compatibility window did not finish the startup check.");
+                }
+            }
+            return 0;
+        } catch (Exception error) {
+            report.Failure(error);
+            if (!verify) ShowStartupError("start the compatibility window", error);
+            return error.HResult;
+        }
+    }
+
+    static int RunWindow(string[] args, bool verify) {
+        if (verify) {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool separate = Array.Exists(args, arg => arg == "/separate-profile");
@@ -104,7 +163,7 @@ internal class WorkspaceWindow : Form {
         }
         bool first;
         using(var signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Monexus.Workspace.Show", out first)) {
-            if(!first) { signal.Set(); return 0; }
+            if(!first) { signal.Set(); if (report != null) report.Write("Activated the existing Monexus window."); return 0; }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new WorkspaceWindow(signal));
@@ -207,23 +266,69 @@ internal class WorkspaceWindow : Form {
         return false;
     }
 
-    readonly List<string> profileFailures = new List<string>();
+    bool controllerConflict;
+    string lastProfileStep;
+
+    static DesktopReport StartupReport() {
+        if (report == null) report = DesktopReport.Create("Startup");
+        return report;
+    }
+
+    static void RecordBrowser(DesktopReport log, CoreWebView2Environment env, string profile, bool failed) {
+        log.Write("Requested profile: " + profile + "; host scaling: " + DpiMode(IntPtr.Zero) +
+            "; requested mode: " + (windowsScaling ? "Windows scaling" : "standard scaling") +
+            "; WebView2 SDK: " + typeof(CoreWebView2Environment).Assembly.GetName().Version);
+        if (env == null) return;
+        try {
+            log.Write("WebView2 runtime: " + env.BrowserVersionString + "; effective profile: " + env.UserDataFolder);
+            if (!failed) return;
+            bool foundBrowser = false;
+            foreach (var info in env.GetProcessInfos()) {
+                if (info.Kind != CoreWebView2ProcessKind.Browser) continue;
+                using (var process = Process.GetProcessById(info.ProcessId))
+                    log.Write("Associated browser PID " + info.ProcessId + "; browser scaling: " + DpiMode(process.Handle));
+                foundBrowser = true;
+            }
+            if (!foundBrowser) log.Write("WebView2 did not expose an associated browser process at the time of failure.");
+        } catch (Exception error) { log.Write("Additional browser details unavailable: " + error.Message); }
+    }
+
+    static void ShowStartupError(string step, Exception error) {
+        var log = StartupReport();
+        string message = "Monexus could not " + step + ".\n\n" + error.GetBaseException().Message +
+            "\nWindows code: 0x" + error.GetBaseException().HResult.ToString("X8");
+        if (switchedScaling && ProfileConflict(error))
+            message += "\n\nWebView2 is installed. Windows still refused to open the browser after the display compatibility retry. Your existing profile has been kept.";
+        if (log.FileName == null) { MessageBox.Show(message, "Monexus Workspace", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+        if (MessageBox.Show(message + "\n\nReport: " + log.FileName + "\n\nOpen the report now?",
+                "Monexus Workspace", MessageBoxButtons.YesNo, MessageBoxIcon.Error) == DialogResult.Yes) {
+            try { log.Open(); } catch (Exception openError) { MessageBox.Show(openError.Message + "\n" + log.FileName, "Monexus Workspace"); }
+        }
+    }
 
     async Task<CoreWebView2Environment> OpenProfile(string profile) {
         string step = "Create the WebView2 environment";
         WebView2 candidate = null;
+        CoreWebView2Environment env = null;
+        controllerConflict = false;
+        lastProfileStep = null;
         try {
-            var env = await CoreWebView2Environment.CreateAsync(null, profile, null);
+            env = await CoreWebView2Environment.CreateAsync(null, profile, null);
             step = "Attach the browser control to the window";
             candidate = new WebView2 { Dock = DockStyle.Fill };
             Controls.Add(candidate);
             step = "Initialize the WebView2 controller";
             await candidate.EnsureCoreWebView2Async(env);
             view = candidate;
+            if (report != null) { RecordBrowser(report, env, profile, false); report.Write("Browser controller opened."); }
             return env;
         } catch (Exception error) {
-            profileFailures.Add(step + " (0x" + error.GetBaseException().HResult.ToString("X8") + ")" +
-                Environment.NewLine + error);
+            lastProfileStep = step;
+            controllerConflict = step == "Initialize the WebView2 controller" && ProfileConflict(error);
+            var log = StartupReport();
+            log.Write(step + " failed for " + profile);
+            log.Failure(error);
+            RecordBrowser(log, env, profile, true);
             if (candidate != null) candidate.Dispose();
             throw;
         }
@@ -241,6 +346,8 @@ internal class WorkspaceWindow : Form {
         string recovery = InstallPaths.Profile + "-Recovery";
         try { return await OpenProfileWithRetry(current); }
         catch (Exception error) {
+            if (controllerConflict && !switchedScaling) { restartForScaling = true; throw; }
+            if (controllerConflict) report.Write("The WebView2 controller still refused the profile in the alternate scaling mode.");
             if (!ProfileConflict(error) || current != InstallPaths.Profile || InstallPaths.HasFolderOverride()) throw;
             if (MessageBox.Show(this, "WebView2 still cannot open your Monexus profile. Try a separate profile? " +
                 "Your existing profile will be kept. You may need to sign in again.", Text,
@@ -249,21 +356,6 @@ internal class WorkspaceWindow : Form {
         var env = await OpenProfile(recovery);
         File.WriteAllText(recovery + ".active", "");
         return env;
-    }
-
-    string SaveStartupFailure(string stage, Exception error) {
-        string report = "Monexus Workspace " + BuildVersion.Value + Environment.NewLine +
-            String.Join(Environment.NewLine, profileFailures) + Environment.NewLine + stage + Environment.NewLine + error;
-        string name = "Monexus-Startup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N") + ".txt";
-        foreach (var folder in new[] { Path.Combine(Path.GetDirectoryName(InstallPaths.Profile), "Setup logs"), Path.GetTempPath() }) {
-            try {
-                Directory.CreateDirectory(folder);
-                string file = Path.Combine(folder, name);
-                File.WriteAllText(file, report);
-                return "\n\nStartup report: " + file;
-            } catch (IOException) {} catch (UnauthorizedAccessException) {}
-        }
-        return "";
     }
 
     int verificationResult = 1;
@@ -300,6 +392,8 @@ internal class WorkspaceWindow : Form {
             await ready.Task;
             verificationResult = 0;
         } catch (Exception error) {
+            restartForScaling = controllerConflict && !switchedScaling;
+            if (switchedScaling && controllerConflict) StartupReport().Write("The WebView2 controller still refused the profile in the alternate scaling mode.");
             verificationResult = ProfileConflict(error) ? unchecked((int)0x8007139F) : error.GetBaseException().HResult;
             Console.WriteLine(step + ": " + error.GetBaseException().Message);
         } finally { Close(); }
@@ -311,6 +405,7 @@ internal class WorkspaceWindow : Form {
         try {
             if(String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER")))InstallPaths.EnsureRoot();
             var env=await OpenWorkspaceProfile();
+            if (switchedScaling) SavedScaling(windowsScaling);
             var core=view.CoreWebView2;
             stage = "configure the workspace window";
             ConfigureView(core);
@@ -364,8 +459,19 @@ internal class WorkspaceWindow : Form {
                     if(command=="quit"){quitting=true;Close();}
                 } catch(Exception){core.PostWebMessageAsString("Windows could not complete the desktop action.");}
             };
+            stage = "load the workspace page";
+            if (report != null) {
+                report.Write("Opening the workspace page in process " + Process.GetCurrentProcess().Id + ".");
+                EventHandler<CoreWebView2NavigationCompletedEventArgs> loaded = null;
+                loaded = (s,e) => {
+                    core.NavigationCompleted -= loaded;
+                    report.Write(e.IsSuccess ? "Workspace page loaded." : "Workspace navigation failed: " + e.WebErrorStatus);
+                };
+                core.NavigationCompleted += loaded;
+            }
             core.Navigate(Origin+"/index.html");
-        } catch (WebView2RuntimeNotFoundException) {
+        } catch (WebView2RuntimeNotFoundException missingRuntime) {
+            StartupReport().Failure(missingRuntime);
             string setup = Path.Combine(InstallPaths.Root, "MonexusSetup.exe");
             if (File.Exists(setup)) {
                 if (MessageBox.Show(this, "Microsoft Edge WebView2 is missing. Run Monexus setup to install it now?", Text,
@@ -376,9 +482,11 @@ internal class WorkspaceWindow : Form {
             } else MessageBox.Show(this, "Run the latest Monexus installer to install Microsoft Edge WebView2.", Text);
             quitting = true; Close();
         } catch (Exception error) {
-            MessageBox.Show(this, "Monexus could not " + stage + ".\n\n" + error.Message +
-                "\nWindows code: 0x" + error.GetBaseException().HResult.ToString("X8") + SaveStartupFailure(stage, error),
-                Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!restartForScaling) {
+                if (lastProfileStep == null) StartupReport().Failure(error);
+                ShowStartupError(lastProfileStep == "Initialize the WebView2 controller" ?
+                    "start the browser inside the workspace window" : stage, error);
+            }
             quitting = true; Close();
         }
     }

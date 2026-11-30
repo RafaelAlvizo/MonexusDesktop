@@ -65,6 +65,12 @@ jobs:
               throw 'A failed repair must preserve existing files and shortcuts.'
             }
           } finally { $lock.Dispose() }
+          $failedReport = Get-ChildItem "$env:LOCALAPPDATA/Monexus/Setup logs" -Filter 'Monexus-Setup-*.txt' |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+          $failureDetails = Get-Content -Raw -LiteralPath $failedReport.FullName
+          if ($failureDetails -notmatch 'Package file being installed: .*Monexus\.exe' -or $failureDetails -notmatch 'Failed \(0x') {
+            throw 'The failed repair report did not identify the locked file and Windows error.'
+          }
           foreach ($arguments in '/quiet /nodesktop /no-update-shortcut','/quiet') {
             $repair = Start-Process $installer -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
             if ($repair.ExitCode -ne 0 -or (Get-FileHash $sample).Hash -ne $original -or
@@ -80,6 +86,17 @@ jobs:
           $renderer = Start-Process $app -ArgumentList '/verify-startup' -WindowStyle Hidden -PassThru
           if (!$renderer.WaitForExit(65000)) { $renderer.Kill(); throw 'Workspace render test timed out.' }
           if ($renderer.ExitCode -ne 0) { throw "Workspace render test returned $($renderer.ExitCode)" }
+      - name: Recover the installed workspace from a WebView2 controller conflict
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs/Monexus Workspace/app-$env:MONEXUS_RELEASE_VERSION/Monexus.exe"
+          $report = Get-ChildItem "$env:LOCALAPPDATA/Monexus/Setup logs" -Filter 'Monexus-Setup-*.txt' |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+          $details = Get-Content -Raw -LiteralPath $report.FullName
+          if ($details -notmatch 'WebView2 runtime: \d+\.' -or $details -notmatch 'Verified the SHA-256 hashes') {
+            throw 'Setup report did not record the runtime and file verification.'
+          }
+          ./tests/windows-startup.ps1 -App $app -InstalledSetupReport $report.FullName
       - name: Read setup reports if verification fails
         if: failure()
         shell: pwsh

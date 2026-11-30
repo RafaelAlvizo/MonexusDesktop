@@ -29,6 +29,7 @@
 !/tools/build-windows.ps1
 !/tests/
 !/tests/desktop-model.test.mjs
+!/tests/windows-startup.ps1
 !/package.json
 !/package-lock.json
 !/index.html

@@ -195,7 +195,7 @@ internal static class Setup {
         }
     }
 
-    internal static string Install(SetupOptions options, SetupReport report, Action<int,string> changed) {
+    internal static string Install(SetupOptions options, DesktopReport report, Action<int,string> changed) {
         return WithInstallerLock(() => InstallFiles(options, report, (step, text) => { report.Write(text); changed(step, text); }));
     }
 
@@ -209,11 +209,12 @@ internal static class Setup {
         InstallPaths.CheckOrdinary(directory);
     }
 
-    static string InstallFiles(SetupOptions options, SetupReport report, Action<int,string> progress) {
+    static string InstallFiles(SetupOptions options, DesktopReport report, Action<int,string> progress) {
         progress(0, "Checking your installation folder and running apps.");
         if(Process.GetProcessesByName("Monexus").Any(p=>p.SessionId==Process.GetCurrentProcess().SessionId))
             throw new IOException("Save your work and choose Quit Monexus Workspace in the system tray before installing.");
         using (var key = Registry.CurrentUser.OpenSubKey(UninstallKey)) {
+            report.Write("Requested action: " + options.Action + "; previously installed version: " + (key == null ? "none" : Convert.ToString(key.GetValue("DisplayVersion"))));
             Version existing;
             if (key != null && System.Version.TryParse(key.GetValue("DisplayVersion") as string, out existing) && existing > new Version(Version))
                 throw new IOException("A newer version is already installed. Use the latest Monexus installer.");
@@ -225,12 +226,13 @@ internal static class Setup {
         var versionDir = Path.Combine(Root, "app-" + Version);
         var rollback = new Stack<Action>();
         bool keepBackup = false, verified = false;
+        string installingFile = null;
         try {
             Directory.CreateDirectory(staged);
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
             using(var z=new ZipArchive(s,ZipArchiveMode.Read)) z.ExtractToDirectory(staged);
             progress(1, "Checking Microsoft Edge WebView2.");
-            WebViewPrerequisite.EnsureInstalled(staged, text => progress(1, text));
+            WebViewPrerequisite.EnsureInstalled(staged, text => progress(1, text), report.Write);
             var cleanup=MigrateLegacy();
             progress(2, "Installing and verifying workspace files.");
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
@@ -240,6 +242,7 @@ internal static class Setup {
                     if (entry.Name.Length == 0) continue;
                     string name=entry.FullName.Replace('/','\\');
                     string src=Path.Combine(staged,name), dest=Path.Combine(versionDir,name);
+                    installingFile = dest;
                     string backup=Path.Combine(backups,name);
                     PrepareAppDirectory(Path.GetDirectoryName(dest),versionDir,rollback);
                     if (File.Exists(dest)) {
@@ -255,6 +258,8 @@ internal static class Setup {
                         if (!Digest(dest).SequenceEqual(hash.ComputeHash(original))) throw new IOException("File verification failed for "+name+".");
                 }
             }
+            installingFile = null;
+            report.Write("Verified the SHA-256 hashes of the installed package files in " + versionDir);
             verified = true;
             progress(3, "Registering Monexus and applying your shortcut choices.");
             string exe=Path.Combine(versionDir,"Monexus.exe"),setup=Path.Combine(Root,"MonexusSetup.exe");
@@ -280,6 +285,7 @@ internal static class Setup {
             SHChangeNotify(0x08000000,0,IntPtr.Zero,IntPtr.Zero);
             return missing.Count == 0 ? "" : "Windows could not apply these shortcut choices: " + String.Join(", ", missing) + ".";
         } catch {
+            if (installingFile != null) report.Write("Package file being installed: " + installingFile);
             if (!verified) while (rollback.Count > 0) {
                 try { rollback.Pop()(); }
                 catch (Exception error) { keepBackup = true; report.Write("Restore failed: " + error.Message + ". Backup: " + backups); }
@@ -327,7 +333,7 @@ internal static class Setup {
             foreach(string a in args)if(a.StartsWith("/wait:")){int pid;if(Int32.TryParse(a.Substring(6),out pid))try{Process.GetProcessById(pid).WaitForExit(10000);}catch(ArgumentException){}}
             if (remove) { WithInstallerLock(() => { Uninstall(); return ""; }); return 0; }
             var options = new SetupOptions(args, silent, UpdateShortcut);
-            var report = new SetupReport();
+            var report = DesktopReport.Create("Setup");
             if (!silent) using (var wizard = new SetupWizard(options, report, InstalledApp)) {
                 Application.Run(wizard);
                 return wizard.Result;

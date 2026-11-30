@@ -25,34 +25,11 @@ internal sealed class SetupOptions {
     }
 }
 
-internal sealed class SetupReport {
-    internal readonly string FileName;
-    internal SetupReport() {
-        string name = "Monexus-Setup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt";
-        foreach (string dir in new[] { Path.Combine(Path.GetDirectoryName(InstallPaths.Profile), "Setup logs"), Path.GetTempPath() }) {
-            try {
-                Directory.CreateDirectory(dir);
-                string file = Path.Combine(dir, name);
-                File.WriteAllText(file, "Monexus Workspace " + BuildVersion.Value + Environment.NewLine +
-                    "Windows " + Environment.OSVersion.Version + Environment.NewLine);
-                FileName = file; break;
-            } catch (IOException) {} catch (UnauthorizedAccessException) {}
-        }
-    }
-    internal void Write(string message) {
-        if (FileName == null) return;
-        try { File.AppendAllText(FileName, DateTime.Now.ToString("HH:mm:ss") + "  " + message + Environment.NewLine); }
-        catch (IOException) {} catch (UnauthorizedAccessException) {}
-    }
-    internal void Failure(Exception error) {
-        Write(error.GetType().Name + " (0x" + error.HResult.ToString("X8") + "): " + error.Message);
-    }
-}
-
 internal sealed class SetupWizard : Form {
     enum Page { Options, Working, Done, Failed }
     readonly SetupOptions options;
-    readonly SetupReport report;
+    readonly DesktopReport report;
+    DesktopReport displayedReport;
     readonly string app;
     readonly Label heading = new Label(), detail = new Label(), location = new Label();
     readonly CheckBox desktop = new CheckBox(), updater = new CheckBox();
@@ -60,11 +37,12 @@ internal sealed class SetupWizard : Form {
     readonly FlowLayoutPanel body = new FlowLayoutPanel();
     readonly Button primary = new Button(), secondary = new Button();
     readonly LinkLabel openReport = new LinkLabel();
+    string currentStep;
     Page page;
     internal int Result { get; private set; }
     static readonly Color Green = Color.FromArgb(26, 75, 57);
 
-    internal SetupWizard(SetupOptions choices, SetupReport log, string executable) {
+    internal SetupWizard(SetupOptions choices, DesktopReport log, string executable) {
         options = choices; report = log; app = executable;
         Text = "Monexus Workspace Setup";
         Font = new Font("Segoe UI", 10F); AutoScaleMode = AutoScaleMode.Font;
@@ -101,10 +79,11 @@ internal sealed class SetupWizard : Form {
             ColumnCount = 3, RowCount = 1, Padding = new Padding(22,10,18,10), Margin = Padding.Empty };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        openReport.Text = "Open setup report"; openReport.AutoSize = true; openReport.Anchor = AnchorStyles.Left;
+        displayedReport = DesktopReport.LatestStartup();
+        openReport.Text = "Open previous startup report"; openReport.AutoSize = true; openReport.Anchor = AnchorStyles.Left;
         openReport.LinkColor = Green; openReport.LinkClicked += delegate {
-            try { InstallPaths.StartInstalledExecutable(Path.Combine(Environment.SystemDirectory,"notepad.exe"), "\"" + report.FileName + "\""); }
-            catch (Exception error) { MessageBox.Show(this, error.Message + "\n\n" + report.FileName, Text); }
+            try { displayedReport.Open(); }
+            catch (Exception error) { MessageBox.Show(this, error.Message + "\n\n" + displayedReport.FileName, Text); }
         };
         foreach (var button in new[] { primary, secondary }) { button.AutoSize = true; button.MinimumSize = new Size(87,33); button.Anchor = AnchorStyles.Right; }
         primary.FlatStyle = FlatStyle.Flat; primary.FlatAppearance.BorderSize = 0; primary.BackColor = Green; primary.ForeColor = Color.White;
@@ -117,12 +96,17 @@ internal sealed class SetupWizard : Form {
         detail.Text = "Setup will check Microsoft Edge WebView2 and verify the installed app files.";
         location.Text = "Version " + BuildVersion.Value + "\n" + InstallPaths.Root;
         primary.Text = options.Action; secondary.Text = "Cancel";
-        progress.Visible = openReport.Visible = false;
+        progress.Visible = false;
+        openReport.Visible = displayedReport != null;
+        if (displayedReport != null) report.Write("Previous startup report: " + displayedReport.FileName);
     }
 
     void BeginInstall() {
         options.Desktop = desktop.Checked; options.UpdateDesktop = updater.Checked;
         page = Page.Working; Result = 1;
+        currentStep = "Preparing setup.";
+        displayedReport = report;
+        openReport.Text = "Open setup report";
         heading.Text = options.Action == "Repair" ? "Repairing Monexus" : options.Action == "Update" ? "Updating Monexus" : "Installing Monexus";
         desktop.Visible = updater.Visible = openReport.Visible = location.Visible = false;
         primary.Enabled = secondary.Enabled = false; progress.Value = 0; progress.Visible = true;
@@ -130,7 +114,7 @@ internal sealed class SetupWizard : Form {
         var worker = new Thread(() => {
             try {
                 string note = Setup.Install(options, report, (step, text) => BeginInvoke(new Action(() => {
-                    progress.Value = step + 1; detail.Text = text;
+                    progress.Value = step + 1; currentStep = detail.Text = text;
                 })));
                 report.Write("Installation verified. " + note);
                 BeginInvoke(new Action(() => Finish(note, null)));
@@ -151,11 +135,11 @@ internal sealed class SetupWizard : Form {
             primary.Text = "Open Monexus"; return;
         }
         heading.Text = "Setup needs attention"; primary.Text = "Retry";
-        detail.Text = error.Message;
+        detail.Text = currentStep + "\n\n" + error.Message + "\nWindows code: 0x" + error.GetBaseException().HResult.ToString("X8");
     }
 
     void OpenWorkspace() {
-        try { InstallPaths.StartInstalledExecutable(app,""); Close(); }
+        try { report.Write("Opening the installed workspace."); InstallPaths.StartInstalledExecutable(app,report.LaunchArgument); Close(); }
         catch(Exception error) { report.Failure(error); detail.Text = "Windows could not launch Monexus. " + error.Message; }
     }
 }
