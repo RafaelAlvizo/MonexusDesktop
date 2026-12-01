@@ -1,8 +1,8 @@
 // Keep the physical camera separate from the optional processed WebRTC track.
-export function callVideo({ devices, send, sendAudio = async () => {}, protect, changed, failed, initialEffect = { mode:'none' }, processCamera }) {
+export function callVideo({ devices, picker, send, sendAudio = async () => {}, protect, changed, failed, initialEffect = { mode:'none' }, processCamera }) {
   let current = null, source = '', deviceId = '', restoreCamera = false;
   let effect = initialEffect, pending = Promise.resolve();
-  let privacy;
+  let privacy, pickerGeneration = 0;
   const lifetime = new AbortController();
   const stopped = () => lifetime.signal.aborted;
   function queue(operation) {
@@ -90,33 +90,47 @@ export function callVideo({ devices, send, sendAudio = async () => {}, protect, 
       if (source === 'camera') await replace(null, '');
     }),
     stopScreen: () => queue(async () => { if (source === 'screen') await stopSharing(); }),
-    share: () => queue(async () => {
-      if (source === 'screen') return stopSharing();
-      privacy = protect?.();
-      let stream;
-      try {
-        // Open the native picker within the button's user activation.
-        stream = await devices.getDisplayMedia({
-          video:{displaySurface:'window'}, audio:{restrictOwnAudio:true},
-          monitorTypeSurfaces:'exclude', surfaceSwitching:'exclude', selfBrowserSurface:'exclude',
-          windowAudio:'window', systemAudio:'exclude',
-        });
-        if (stopped()) return;
-        await privacy?.ready;
-        if (!['window','browser'].includes(stream.getVideoTracks()[0]?.getSettings?.().displaySurface))
-          throw Error('Choose an application window or tab to keep desktop notifications private.');
-        restoreCamera = source === 'camera';
-        await replace(stream, 'screen');
-      } catch (error) {
-        if (!['NotAllowedError','AbortError'].includes(error.name)) throw error;
-      } finally {
-        if (!stream || current?.input !== stream) {
-          if (stream) release({input:stream});
-          privacy?.release();
-          privacy = null;
+    cancelPicker() { pickerGeneration++; picker?.cancel(); },
+    share(surface = 'window') {
+      const generation = pickerGeneration;
+      return queue(async () => {
+        if (generation !== pickerGeneration) return;
+        if (source === 'screen') return stopSharing();
+        privacy = protect?.();
+        let stream;
+        try {
+          // Open the native picker within the button's user activation.
+          const options = {
+            video:{displaySurface:surface}, audio:{restrictOwnAudio:true},
+            monitorTypeSurfaces:surface === 'window' ? 'exclude' : 'include', surfaceSwitching:'exclude',
+            windowAudio:'window', systemAudio:'exclude',
+          };
+          stream = await (picker ? picker.choose(options) : devices.getDisplayMedia(options));
+          if (stopped()) return;
+          await privacy?.ready;
+          if (stopped() || generation !== pickerGeneration) return;
+          if (surface === 'window' && !['window','browser'].includes(stream.getVideoTracks()[0]?.getSettings?.().displaySurface))
+            throw Error('Choose an application window or tab to keep desktop notifications private.');
+          restoreCamera = source === 'camera';
+          await replace(stream, 'screen');
+        } catch (error) {
+          if (!['NotAllowedError','AbortError'].includes(error.name)) throw error;
+        } finally {
+          if (!stream || current?.input !== stream) {
+            if (stream) release({input:stream});
+            privacy?.release();
+            privacy = null;
+          }
         }
-      }
-    }),
-    close() { lifetime.abort(); release(current); current = null; privacy?.release(); },
+      });
+    },
+    close() {
+      lifetime.abort();
+      picker?.close();
+      release(current);
+      current = null;
+      privacy?.release();
+      privacy = null;
+    },
   };
 }

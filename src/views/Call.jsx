@@ -7,6 +7,7 @@ import { meetingEnded, meetingModerator } from '../../functions/core/model.mjs';
 import { meetingMix } from '../meetingMix.mjs';
 import { Participants, ParticipantMenu, peerVolume } from './Participants.jsx';
 import { protectPresentation } from '../sharePrivacy.mjs';
+import { displayPicker } from '../displayPicker.mjs';
 import { voiceRoom } from '../voice.mjs';
 import { callVideo } from '../callVideo.mjs';
 import { CanvasEditor } from './Canvas.jsx';
@@ -131,6 +132,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   const [noise, setNoise] = useState(() => meetingSoundEnabled(me.id, 'noise'));
   const supportsNoise = !!navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression;
   const [selectedShare, selectShare] = useState('');
+  const shareJob = useJob();
   const [transcriptSetup,setTranscriptSetup]=useState(false), [speechTrack,setSpeechTrack]=useState(null);
   const [roster, setRoster] = useState(false), [menu, setMenu] = useState(null),
     [levels, setLevels] = useState({}), [toolsHidden, hideTools] = useState(false),
@@ -249,6 +251,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   }
   useEffect(() => () => {recorder.current?.stop().then(record=>offerRecording(record,true)).catch(()=>{});}, []);
   async function exit(message) {
+    video.current?.cancelPicker();
     try { await Promise.all([stopRecording(false),drainSpeech()]); }
     catch (error) { message = error.message; }
     closeRoom(message);
@@ -266,8 +269,9 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     const timer = setInterval(refresh, 30 * 60 * 1000);
     const unload = () => { if (!leaving.current) release?.(); };
     const close = e => {
-      if (e.data?.kind === 'close_call') setConfirmClose(me.id === m.host ? 'end' : 'leave');
+      if (e.data?.kind === 'close_call') { video.current?.cancelPicker(); setConfirmClose(me.id === m.host ? 'end' : 'leave'); }
       if (e.data?.kind === 'workspace_shutdown') {
+        video.current?.cancelPicker();
         leaving.current = true;
         Promise.all([stopRecording(false),drainSpeech()]).catch(() => {}).finally(() => { release?.(); nativeAction('close_window'); });
       }
@@ -396,7 +400,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
         });
         media.current = engine;
         video.current = callVideo({
-          devices: navigator.mediaDevices, initialEffect: pref.current, processCamera, protect: protectPresentation,
+          devices: navigator.mediaDevices, picker: displayPicker(), initialEffect: pref.current, processCamera, protect: protectPresentation,
           send: track => engine.video(track),
           sendAudio: async (track, presenting) => {
             if (track) await ensureMixer();
@@ -492,8 +496,9 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     setMic(track.enabled);
     await pulse();
   }
-  function toggleShare() {
-    return video.current?.share();
+  function toggleShare(surface = 'window') {
+    if (shareJob.busy) { video.current?.cancelPicker(); return; }
+    return shareJob.run(() => video.current?.share(surface));
   }
   function openActions(e, x) {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -523,7 +528,8 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   useEffect(() => {
     function shortcut(action) {
       if (!ready || !admitted || job.busy || confirmClose) return;
-      job.run(action === 'mic' ? toggleMic : toggleShare);
+      if (action === 'mic') job.run(toggleMic);
+      else toggleShare();
     }
     const key = e => {
       if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey || !['KeyA','KeyS'].includes(e.code)) return;
@@ -727,7 +733,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
               ))}
           </div>
         )}
-        {!settings && <ErrorText error={error || job.error} />}
+        {!settings && <ErrorText error={error || job.error || shareJob.error} />}
         </div>
       </main>
       {transcription && <LiveCaptions key={transcription.id} api={api} run={transcription}/>}
@@ -743,8 +749,10 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
               <button className="device-chevron" aria-label="Video settings" title="Video settings" onClick={e => openSettings(e,'camera')}><ChevronUp size={14}/></button></div>
           </div>
           <div className="meeting-tools">
-            <Tool icon={MonitorUp} label={visual.source === 'screen' ? 'Stop sharing' : 'Share screen'} tone="share-tool" aria-pressed={visual.source === 'screen'}
-              disabled={!ready || job.busy} onClick={() => job.run(toggleShare)}>{visual.source === 'screen' ? 'Stop share' : 'Share'}</Tool>
+            <Tool icon={MonitorUp} label={visual.source === 'screen' ? 'Stop sharing' : shareJob.busy ? 'Cancel sharing selection' : 'Share an app or window'} tone="share-tool" aria-pressed={visual.source === 'screen'}
+              disabled={!ready || (job.busy && !shareJob.busy)} onClick={() => toggleShare()}>{visual.source === 'screen' ? 'Stop share' : shareJob.busy ? 'Cancel share' : 'App or window'}</Tool>
+            {visual.source !== 'screen' && <Tool icon={MonitorUp} label="Share entire screen (desktop notifications may be visible)"
+              disabled={!ready || job.busy || shareJob.busy} onClick={() => toggleShare('monitor')}>Entire screen</Tool>}
             <Tool icon={Presentation} label="Share a whiteboard" disabled={!ready || job.busy} onClick={()=>chooseBoard(true)}>Whiteboard</Tool>
             <Tool icon={CircleDot} tone={recording?'recording-indicator':''} label={recording?'Stop audio recording':'Record meeting audio'} aria-pressed={recording}
               disabled={!ready || job.busy} onClick={()=>job.run(toggleRecording)}>{recording?'Stop recording':'Record'}</Tool>
@@ -756,7 +764,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
           </div>
         </>}
         <Tool icon={PhoneOff} tone="exit-tool" label={host ? 'End for everyone' : 'Leave meeting'} disabled={job.busy}
-          onClick={() => setConfirmClose(host ? 'end' : 'leave')}>{host ? 'End' : 'Leave'}</Tool>
+          onClick={() => { video.current?.cancelPicker(); setConfirmClose(host ? 'end' : 'leave'); }}>{host ? 'End' : 'Leave'}</Tool>
       </footer>}
       {transcriptSetup && moderator && !transcription && <TranscriptionSetup {...{api,m,session,members}} close={()=>setTranscriptSetup(false)}/>}
       {roster && <Participants {...{m,me,members,active,moderator}} close={() => setRoster(false)}

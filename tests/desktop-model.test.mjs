@@ -4,6 +4,7 @@ import { transcriptFile } from '../src/transcriptFile.mjs';
 import { attachmentType, identifyPreview } from '../src/attachmentTypes.mjs';
 import { boundsOf, resizeFromCorner } from '../src/whiteboardGeometry.mjs';
 import { callVideo } from '../src/callVideo.mjs';
+import { displayPicker } from '../src/displayPicker.mjs';
 import {
   boardTemplate, withPause, updateTicketTimer, inboxSection, deliveryFor, defaultPrefs,
   aggregatePresence, channelAllows, onlineMode, presenceStates,
@@ -245,6 +246,43 @@ test('a picker that returns a monitor or an unknown surface cannot start a priva
     assert.ok(released && track.ended);
     call.close();
   }
+});
+
+test('cancel and call teardown dismiss an unanswered picker and discard late streams; a retry can share a display', async () => {
+  const frames = [], requests = [], sent = [];
+  const devices = { getDisplayMedia(options) {
+    return new Promise(resolve => requests.push({options, resolve}));
+  }};
+  const doc = { createElement: () => ({contentWindow:{navigator:{mediaDevices:devices}},remove(){this.removed=true;}}),
+    body: {append:frame=>frames.push(frame)} };
+  const track = () => ({readyState:'live',getSettings:()=>({displaySurface:'monitor'}),stop(){this.readyState='ended';}});
+  const stream = t => ({getTracks:()=>[t], getVideoTracks:()=>[t]});
+  let locks = 0;
+  const call = callVideo({devices,picker:displayPicker(doc),changed(){},failed:assert.fail,send:async t=>sent.push(t),
+    protect:()=>{locks++;return {ready:Promise.resolve(),release:()=>{locks--;}};}});
+  const abandoned = call.share();
+  await Promise.resolve();
+  call.cancelPicker();
+  await abandoned;
+  assert.equal(locks,0);
+  assert.ok(frames[0].removed);
+  const active = call.share('monitor');
+  await Promise.resolve();
+  const late = track(), screen = track();
+  requests[0].resolve(stream(late));
+  assert.equal(requests[1].options.monitorTypeSurfaces,'include');
+  requests[1].resolve(stream(screen));
+  await active;
+  assert.deepEqual(sent,[screen]);
+  assert.equal(late.readyState,'ended');
+  await call.stopScreen();
+  const closing = call.share();
+  await Promise.resolve();
+  call.close();
+  await closing;
+  assert.ok(frames.at(-1).removed);
+  assert.equal(screen.readyState,'ended');
+  assert.equal(locks,0);
 });
 
 test('transcription downloads preserve names, punctuation, chronology and spaced paragraphs', () => {
