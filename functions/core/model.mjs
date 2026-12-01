@@ -517,11 +517,13 @@ export function aclAllows(acl, user) {
       (acl.users || []).includes(user.id))
   );
 }
+export const meetingEnded = (room, now) => room.ended || (room.end != null && now >= room.end);
+export const meetingModerator = (room, user) => room.host === user.id || isAdmin(user) || (room.cohosts || []).includes(user.id);
 export const defaultPrefs = {
   presence: 'Online',
   theme: 'system',
   banners: true,
-  sound: false,
+  sound: true,
   clickSounds: false,
   preset: 'forest',
   color: '#2c6956',

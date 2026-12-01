@@ -29,7 +29,7 @@ import {
   Empty,
   ErrorText,
   More,
-  usePages,
+  usePages, useViewRefresh,
   useJob,
   openLink,
   saveFile,
@@ -271,6 +271,7 @@ export default function Resources({ api, me, members, area, contributions, share
       area === 'drive' ? 'drive' : 'docs',
       me,
     );
+  useViewRefresh(area, page.refresh);
   React.useEffect(() => {
     sessionStorage.setItem(
       'monexus.folders.' + me.id + '.' + area,
@@ -357,6 +358,7 @@ export default function Resources({ api, me, members, area, contributions, share
           })}>{invitation.kind === 'link' ? 'Open link' : 'Download file'}</Btn></footer>
           <ErrorText error={job.error}/></Modal>}
         <FileBrowser
+          drive={area === "drive"} api={api}
           name={names[area]}
           uid={me.id}
           path={folders}

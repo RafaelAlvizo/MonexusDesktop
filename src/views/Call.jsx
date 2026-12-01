@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CircleDot, Presentation, Mic, MicOff, MonitorUp, PhoneOff, Settings2, Users, Video, VideoOff, Volume2, X, ImagePlus, Blend, Ban, Check as Tick, ChevronUp } from 'lucide-react';
 import { Avatar, Btn, ErrorText, Check, Label, Modal, WindowPin, useJob } from '../ui.jsx';
+import { meetingEnded, meetingModerator } from '../../functions/core/model.mjs';
+import { meetingMix } from '../meetingMix.mjs';
+import { Participants, ParticipantMenu, peerVolume } from './Participants.jsx';
+import SharePreview from './SharePreview.jsx';
 import { voiceRoom } from '../voice.mjs';
 import { callVideo } from '../callVideo.mjs';
 import { CanvasEditor } from './Canvas.jsx';
@@ -24,7 +28,7 @@ function Media({ stream }) {
   return <video ref={ref} muted autoPlay playsInline />;
 }
 
-function RoomAudio({ remote, volume }) {
+function RoomAudio({ remote, volume, levels, uid }) {
   const players = useRef(new Map());
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
@@ -43,8 +47,8 @@ function RoomAudio({ remote, volume }) {
       current.set(id, audio);
     }
     function play() {
-      const attempts = [...current.values()].map(audio => {
-        audio.volume = volume;
+      const attempts = [...current].map(([id, audio]) => {
+        audio.volume = volume * (levels[id] ?? peerVolume(uid, id));
         return audio.paused ? audio.play() : Promise.resolve();
       });
       Promise.allSettled(attempts).then(results => {
@@ -54,14 +58,14 @@ function RoomAudio({ remote, volume }) {
     play();
     document.addEventListener('click', play);
     return () => { live = false; document.removeEventListener('click', play); };
-  }, [remote, volume]);
+  }, [remote, volume, levels, uid]);
   useEffect(() => () => {
     players.current.forEach(audio => { audio.pause(); audio.srcObject = null; });
     players.current.clear();
   }, []);
   return blocked && <Btn icon={Volume2}>Listen to meeting</Btn>;
 }
-function Participant({ person, name, self, stream, visual, source, muted, state, context, mirror }) {
+function Participant({ person, name, self, stream, visual, source, muted, state, context, mirror, onActions }) {
   const [speaking, setSpeaking] = useState(false);
   const track = stream?.getAudioTracks()[0];
   useEffect(() => {
@@ -84,7 +88,9 @@ function Participant({ person, name, self, stream, visual, source, muted, state,
   }, [track, muted, context]);
   const talking = speaking && !muted;
   return <div className={'call-tile' + (talking ? ' speaking' : '')} data-source={source || 'off'}
+    onContextMenu={onActions && (e => { e.preventDefault(); onActions(e); })}
     data-mirror={self && source === 'camera' && mirror || undefined}>
+    {onActions && <button className="tile-actions" title={'Actions for ' + name} aria-label={'Actions for ' + name} onClick={onActions}>•••</button>}
     {visual && source ? <Media stream={visual} /> : <Avatar person={person} />}
     <div className="tile-name">
       {muted ? <MicOff size={14} aria-label="Muted"/> : <Mic size={14} aria-label="Microphone on"/>}
@@ -124,6 +130,14 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   const [noise, setNoise] = useState(() => meetingSoundEnabled(me.id, 'noise'));
   const supportsNoise = !!navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression;
   const [selectedShare, selectShare] = useState('');
+  const [roster, setRoster] = useState(false), [menu, setMenu] = useState(null),
+    [levels, setLevels] = useState({}), [sharePreview, setSharePreview] = useState(false),
+    [requests, setRequests] = useState([]);
+  const mixer = useRef(null), audioContext = useRef(null), muteEpoch = useRef(0), handled = useRef(new Set());
+  function volumeFor(uid, value) {
+    setLevels(old => ({...old,[uid]:value}));
+    localStorage.setItem('monexus.playback.' + me.id + '.' + uid, String(value));
+  }
   const media = useRef(null),
     voice = useRef(null),
     video = useRef(null),
@@ -167,7 +181,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   const [boardPicker, chooseBoard] = useState(false);
   const [stage, setStage] = useState('board');
   const latestTracks = useRef([]);
-  latestTracks.current = [voice.current, ...Object.values(remote)].flatMap(stream => stream?.getAudioTracks() || []);
+  latestTracks.current = [mixer.current?.track, ...Object.values(remote).flatMap(stream => stream?.getAudioTracks() || [])].filter(Boolean);
   useEffect(() => { recorder.current?.sync(latestTracks.current); });
 
   async function stopRecording(announce = true) {
@@ -233,7 +247,13 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     refresh();
     const timer = setInterval(refresh, 30 * 60 * 1000);
     const unload = () => { if (!leaving.current) release?.(); };
-    const close = e => { if (e.data?.kind === 'close_call') setConfirmClose(me.id === m.host ? 'end' : 'leave'); };
+    const close = e => {
+      if (e.data?.kind === 'close_call') setConfirmClose(me.id === m.host ? 'end' : 'leave');
+      if (e.data?.kind === 'workspace_shutdown') {
+        leaving.current = true;
+        stopRecording(false).catch(() => {}).finally(() => { release?.(); nativeAction('close_window'); });
+      }
+    };
     const beforeUnload = e => { if (!leaving.current) { e.preventDefault(); e.returnValue = ''; } };
     if (!desktop) window.addEventListener('beforeunload', beforeUnload);
     nativeAction('call_active', { active: true });
@@ -247,19 +267,24 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     };
   }, [session]);
   const admitted = (self?.status || entry.status) === 'admitted';
-  const attending = admitted && !m.ended && m.end > now;
+  const attending = admitted && !meetingEnded(m, now);
+  useEffect(() => {
+    nativeAction('meeting_shortcuts', {enabled:attending && ready});
+    return () => nativeAction('meeting_shortcuts', {enabled:false});
+  }, [attending,ready]);
   useEffect(() => {
     onAttendance(attending);
     return () => onAttendance(false);
   }, [attending, onAttendance]);
   useEffect(() => {
     if (!admitted || !window.AudioContext) return;
-    const audio = new AudioContext();
+    const audio = new AudioContext({sampleRate:48000});
     const resume = () => { if (audio.state === 'suspended') audio.resume().catch(() => {}); };
     resume();
     document.addEventListener('click', resume);
+    audioContext.current = audio;
     setContext(audio);
-    return () => { document.removeEventListener('click', resume); audio.close().catch(() => {}); };
+    return () => { document.removeEventListener('click', resume); mixer.current?.close(); mixer.current = null; audioContext.current = null; audio.close().catch(() => {}); };
   }, [admitted]);
   useEffect(() => {
     const mediaDevices = navigator.mediaDevices;
@@ -275,7 +300,8 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   const active = rows.filter(
       (x) => x.status === 'admitted' && x.seen > now - 90000,
     ),
-    host = me.id === m.host;
+    host = me.id === m.host,
+    moderator = meetingModerator(m, me);
   const peerName = (id) =>
     members.find((x) => x.id === id)?.name || 'Team member';
   const sourceFor = x => x.uid === me.id ? visual.source : x.sharing ? 'screen' : x.camera ? 'camera' : '';
@@ -297,9 +323,9 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       (list) => {
         setRows(list);
         const own = list.find((x) => x.uid === me.id);
-        if ((own && own.session !== session) || own?.status === 'declined')
+        if ((own && own.session !== session) || ['removed', 'declined'].includes(own?.status))
           exit(
-            own?.status === 'declined'
+            own?.status === 'removed' ? 'You were removed from the meeting.' : own?.status === 'declined'
               ? 'The host declined your request.'
               : 'Your meeting session has changed.',
           );
@@ -322,8 +348,9 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     };
   }, [api, m.id, session]);
   useEffect(() => {
-    if ((m.ended || m.end <= now) && !leaving.current) { leaving.current = true; command('leave').catch(() => {}); exit(); }
-  }, [m.ended, m.end, now]);
+    if (m.removed?.includes(me.id) && !leaving.current) { leaving.current = true; exit('You were removed from the meeting.'); return; }
+    if (meetingEnded(m, now) && !leaving.current) { leaving.current = true; command('leave').catch(() => {}); exit(); }
+  }, [m.ended, m.end, m.removed, now]);
   useEffect(() => {
     if (!admitted) return;
     let live = true,
@@ -350,6 +377,10 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
         video.current = callVideo({
           devices: navigator.mediaDevices, initialEffect: pref.current, processCamera,
           send: track => engine.video(track),
+          sendAudio: async track => {
+            if (track) await ensureMixer();
+            mixer.current?.presentation(track);
+          },
           changed: next => {
             if (!live) return;
             setVisual(next);
@@ -376,9 +407,29 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   useEffect(() => {
     if (ready) media.current?.sync(active);
   }, [rows, ready, now]);
+  async function ensureMixer() {
+    const audio = audioContext.current;
+    if (!audio || !media.current) throw Error('Audio is still connecting. Try again.');
+    if (audio.state === 'suspended') await audio.resume();
+    if (!alive.current || !media.current) throw Error('The call has ended.');
+    if (!mixer.current) {
+      const next = meetingMix(audio);
+      mixer.current = next;
+      try { await media.current.microphone(next.track); }
+      catch (e) { next.close(); mixer.current = null; throw e; }
+    }
+    return mixer.current;
+  }
+  useEffect(() => {
+    if (!ready || m.end != null) return;
+    const refresh = () => command('ice').then(ice => media.current?.updateIce(ice)).catch(e => fail(e.message));
+    const timer = setInterval(refresh, 12 * 3600000);
+    return () => clearInterval(timer);
+  }, [ready, m.id, session, m.end]);
   async function captureMicrophone(deviceId, enabled, suppressNoise = noise, changingNoise = false) {
-    const audio = { echoCancellation: true, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) };
-    if (supportsNoise) audio.noiseSuppression = { exact: suppressNoise };
+    const epoch = muteEpoch.current;
+    const audio = { echoCancellation: true, autoGainControl:true, channelCount:1, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) };
+    if (supportsNoise) audio.noiseSuppression = { ideal: suppressNoise };
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio, video: false }); }
     catch (e) {
@@ -388,15 +439,13 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
     }
     const track = stream.getAudioTracks()[0];
-    track.enabled = enabled;
+    track.enabled = enabled && epoch === muteEpoch.current;
     try {
       if (!alive.current) return;
-      try { await media.current.microphone(track); }
-      catch (e) {
-        if (alive.current) await media.current?.microphone(voice.current?.getAudioTracks()[0] || null);
-        throw e;
-      }
+      const mix = await ensureMixer();
       if (!alive.current) return;
+      track.enabled = enabled && epoch === muteEpoch.current;
+      mix.microphone(track, suppressNoise);
       voice.current?.getTracks().forEach(t => t.stop());
       voice.current = stream;
     } finally {
@@ -404,6 +453,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     }
   }
   async function toggleMic() {
+    const epoch = muteEpoch.current;
     if (
       !voice.current ||
       voice.current.getAudioTracks()[0]?.readyState === 'ended'
@@ -412,11 +462,54 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       if (!alive.current) return;
     }
     const track = voice.current.getAudioTracks()[0];
-    track.enabled = !mic;
+    track.enabled = !mic && epoch === muteEpoch.current;
     facts.current.muted = !track.enabled;
     setMic(track.enabled);
     await pulse();
   }
+  function toggleShare() {
+    if (facts.current.sharing) return video.current?.stopScreen();
+    setSharePreview(v => !v);
+  }
+  function openActions(e, x) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setMenu({ target:x.uid, session:x.session,
+      x: Math.max(4, Math.min(innerWidth - 238, e.clientX || rect.left)),
+      y: Math.max(4, Math.min(innerHeight - 350, e.clientY || rect.bottom)) });
+  }
+  function moderate(x, control) {
+    return command('moderate', { target:x.uid, targetSession:x.session, control, requestId:crypto.randomUUID() });
+  }
+  useEffect(() => {
+    if (!ready) return;
+    for (const request of Object.values(self?.controls || {})) {
+      if (handled.current.has(request.id)) continue;
+      handled.current.add(request.id);
+      const slot = ['mute','unmute'].includes(request.action) ? 'mic' : 'video';
+      if (request.action !== 'stopShare') setRequests(old => old.filter(r => r.slot !== slot));
+      if (request.action === 'mute') {
+        muteEpoch.current++;
+        if (voice.current) voice.current.getAudioTracks().forEach(t => { t.enabled=false; });
+        facts.current.muted = true; setMic(false); pulse().catch(e => fail(e.message));
+      } else if (request.action === 'videoOff') video.current.stopCamera().catch(e => fail(e.message));
+      else if (request.action === 'stopShare') video.current.stopScreen().catch(e => fail(e.message));
+      else setRequests(old => [...old, {...request, slot}]);
+    }
+  }, [self?.controls, ready]);
+  useEffect(() => {
+    function shortcut(action) {
+      if (!ready || !admitted || job.busy || confirmClose) return;
+      job.run(action === 'mic' ? toggleMic : toggleShare);
+    }
+    const key = e => {
+      if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey || !['KeyA','KeyS'].includes(e.code)) return;
+      e.preventDefault();
+      if (!e.repeat) shortcut(e.code === 'KeyA' ? 'mic' : 'share');
+    };
+    const native = e => { if (e.data?.kind === 'meeting_shortcut') shortcut(e.data.action); };
+    window.addEventListener('keydown',key); desktop?.addEventListener('message',native);
+    return () => { window.removeEventListener('keydown',key); desktop?.removeEventListener('message',native); };
+  });
   async function finish() {
     if (confirmClose === 'leave') return leave();
     leaving.current = true;
@@ -433,7 +526,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       if (e.data?.kind !== 'share_control') return;
       switch (e.data.action) {
         case 'mic': if (!job.busy) job.run(toggleMic); break;
-        case 'stop': if (!job.busy) job.run(() => video.current.share()); break;
+        case 'stop': if (!job.busy) job.run(() => video.current.stopScreen()); break;
         case 'settings': showSettings('mic'); break;
         case 'end': setConfirmClose(host ? 'end' : 'leave'); break;
       }
@@ -501,7 +594,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
               {devices.filter(d => d.kind === 'audioinput').map((d, i) => <option value={d.deviceId} key={d.deviceId}>{d.label || 'Microphone ' + (i + 1)}</option>)}
             </select>
           </Label>
-          <Check checked={noise && supportsNoise} disabled={job.busy || !supportsNoise} onChange={e => {
+          <Check checked={noise} disabled={job.busy} onChange={e => {
             const next = e.target.checked;
             job.run(async () => {
               setNoise(next);
@@ -540,7 +633,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
             }} data-count={active.length} data-sharing={!!(presenter || sharedBoard) || undefined}>
               {active.map((x) => (
                 <Participant key={x.session} person={members.find(p => p.id === x.uid)}
-                  name={peerName(x.uid)} self={x.uid === me.id} mirror={appearance.mirror} context={context}
+                  onActions={x.uid === me.id ? undefined : e => openActions(e, x)} name={peerName(x.uid)} self={x.uid === me.id} mirror={appearance.mirror} context={context}
                   stream={x.uid === me.id ? voice.current : remote[x.uid]}
                   visual={x.uid === me.id ? visual.stream : remote[x.uid]}
                   source={sourceFor(x) === 'screen' ? '' : sourceFor(x)}
@@ -562,10 +655,10 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
                 <Media stream={presenter.uid === me.id ? visual.stream : remote[presenter.uid]} />
               </div>
             </section>}
-            <RoomAudio remote={remote} volume={volume} />
+            <RoomAudio remote={remote} volume={volume} levels={levels} uid={me.id}/>
           </>
         )}
-        {host && rows.some(x => x.status === 'waiting' && x.seen > now - 90000) && (
+        {moderator && rows.some(x => x.status === 'waiting' && x.seen > now - 90000) && (
           <div className="meeting-admission">
             {rows
               .filter((x) => x.status === 'waiting' && x.seen > now - 90000)
@@ -619,16 +712,33 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
           </div>
           <div className="meeting-tools">
             <Tool icon={MonitorUp} label={visual.source === 'screen' ? 'Stop sharing' : 'Share screen'} tone="share-tool" aria-pressed={visual.source === 'screen'}
-              disabled={!ready || job.busy} onClick={() => job.run(() => video.current.share())}>{visual.source === 'screen' ? 'Stop share' : 'Share'}</Tool>
+              disabled={!ready || job.busy} onClick={() => job.run(toggleShare)}>{visual.source === 'screen' ? 'Stop share' : 'Share'}</Tool>
             <Tool icon={Presentation} label="Share a whiteboard" disabled={!ready || job.busy} onClick={()=>chooseBoard(true)}>Whiteboard</Tool>
             <Tool icon={CircleDot} tone={recording?'recording-indicator':''} label={recording?'Stop audio recording':'Record meeting audio'} aria-pressed={recording}
               disabled={!ready || job.busy} onClick={()=>job.run(toggleRecording)}>{recording?'Stop recording':'Record'}</Tool>
+            <Tool icon={Users} label="Participants" aria-expanded={roster} onClick={() => setRoster(v => !v)}>Participants</Tool>
             <Tool icon={Settings2} label="Call settings" aria-expanded={!!settings} onClick={e => settings ? closeSettings() : openSettings(e)}>Settings</Tool>
           </div>
         </>}
         <Tool icon={PhoneOff} tone="exit-tool" label={host ? 'End for everyone' : 'Leave meeting'} disabled={job.busy}
           onClick={() => setConfirmClose(host ? 'end' : 'leave')}>{host ? 'End' : 'Leave'}</Tool>
       </footer>
+      {roster && <Participants {...{m,me,members,active,moderator}} close={() => setRoster(false)}
+        invite={target => command('invite',{target})} actions={openActions}/>}
+      {menu && active.some(x => x.uid === menu.target && x.session === menu.session) && <ParticipantMenu
+        {...{menu,m,host,moderator,moderate}} person={members.find(p => p.id === menu.target)}
+        row={active.find(x => x.uid === menu.target)} level={levels[menu.target] ?? peerVolume(me.id,menu.target)}
+        setLevel={value => volumeFor(menu.target,value)} close={() => setMenu(null)}/>}
+      {sharePreview && <SharePreview close={() => setSharePreview(false)} present={stream => video.current.present(stream)}/>}
+      {requests.length > 0 && <Modal title={requests[0].action === 'unmute' ? 'Unmute your microphone?' : requests[0].action === 'requestVideoOff' ? 'Turn off your camera?' : 'Turn on your camera?'}
+        subtitle={peerName(requests[0].by) + ' asked you in this meeting.'} onClose={() => setRequests(old => old.slice(1))}>
+        <ErrorText error={job.error}/><footer><Btn onClick={() => setRequests(old => old.slice(1))}>{requests[0].action === 'requestVideoOff' ? 'Keep on' : 'Keep off'}</Btn>
+        <Btn kind="primary" disabled={job.busy || (requests[0].action === 'videoOn' && visual.source === 'screen')} onClick={() => job.run(async () => {
+          if (requests[0].action === 'unmute' && facts.current.muted) await toggleMic();
+          if (requests[0].action === 'videoOn' && !facts.current.camera) await video.current.camera();
+          if (requests[0].action === 'requestVideoOff') await video.current.stopCamera();
+          setRequests(old => old.slice(1));
+        })}>{requests[0].action === 'unmute' ? 'Unmute' : requests[0].action === 'requestVideoOff' ? 'Turn off video' : 'Turn on video'}</Btn></footer></Modal>}
       {boardPicker && <PresentWhiteboard {...{api,me,command}} close={()=>chooseBoard(false)}/>}
       {confirmClose && <Modal title={confirmClose === 'end' ? 'End meeting for everyone?' : 'Leave this meeting?'}
         onClose={() => !job.busy && setConfirmClose('')}>

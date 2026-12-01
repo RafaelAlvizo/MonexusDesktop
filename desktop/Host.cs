@@ -18,10 +18,55 @@ internal class WorkspaceWindow : Form {
     const string AppId = "Monexus.Workspace";
     WebView2 view;
     readonly Dictionary<string,Form> callWindows = new Dictionary<string,Form>();
+    readonly HashSet<Form> activeCalls = new HashSet<Form>();
     readonly NotifyIcon tray = new NotifyIcon();
     readonly EventWaitHandle showEvent;
     RegisteredWaitHandle showWait;
-    bool quitting;
+    EventWaitHandle quitEvent;
+    RegisteredWaitHandle quitWait;
+    bool quitting, receiveWhenClosed, closingCalls, callsClosed;
+    readonly bool receiver;
+    readonly List<MessageAlert> messages = new List<MessageAlert>();
+    Form invitePrompt;
+    string inviteRoom = "";
+    static readonly System.Text.RegularExpressions.Regex MeetingAddress = new System.Text.RegularExpressions.Regex(
+        @"^monexus-workspace:meeting/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,128})$");
+    static bool IsReceiver { get { return Path.GetFileNameWithoutExtension(Application.ExecutablePath).Equals("Monexus.Invites", StringComparison.OrdinalIgnoreCase); } }
+    static string ReceiverPath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Monexus.Invites.exe"); } }
+    static void LaunchInviteReceiver() {
+        if (File.Exists(ReceiverPath)) InstallPaths.StartInstalledExecutable(ReceiverPath, "/after:" + Process.GetCurrentProcess().Id);
+    }
+    void OpenPendingMeeting(CoreWebView2Environment env) {
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(InstallPaths.UninstallKey, true)) {
+            if (key == null || notificationAccount == "") return;
+            var match = MeetingAddress.Match(Convert.ToString(key.GetValue("PendingMeeting")));
+            if (!match.Success) return;
+            key.DeleteValue("PendingMeeting", false);
+            if (match.Groups[1].Value == notificationAccount)
+                OpenWorkspaceWindow(env, Origin + "/index.html?window=meetings&room=" + match.Groups[2].Value, "Meeting");
+        }
+    }
+    CoreWebView2Environment workspaceEnv;
+    void ShowChatAlert(CoreWebView2 core, string account, string signal, string title, string body, string conversation) {
+        if (account != notificationAccount) return;
+        if (messages.Count == 4) messages[0].Close();
+        var card=new MessageAlert(signal,title,body,conversation,() => {
+            RestoreWorkspace();
+            core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="open_notification",account,signal}));
+        },(reply,key) => core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {
+            kind="reply_notification",account,signal,body=reply,requestId=key})));
+        messages.Add(card);
+        card.FormClosed+=(s,e)=>{messages.Remove(card); ArrangeMessages();};
+        ArrangeMessages(); card.Show();
+    }
+    void ArrangeMessages() {
+        var area=Screen.FromPoint(Cursor.Position).WorkingArea;
+        int bottom=area.Bottom-12;
+        for(int i=messages.Count-1;i>=0;i--) {
+            var card=messages[i]; bottom-=card.Height;
+            card.Location=new Point(area.Right-card.Width-12,bottom); bottom-=6;
+        }
+    }
     string notificationAccount = "";
     static readonly System.Text.RegularExpressions.Regex NoticeAddress = new System.Text.RegularExpressions.Regex(
         @"^monexus-workspace:notice/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,400})$");
@@ -170,38 +215,84 @@ internal class WorkspaceWindow : Form {
                 return window.verificationResult;
             }
         }
+        bool isReceiver = IsReceiver;
+        if (isReceiver) {
+            foreach (string arg in args) if (arg.StartsWith("/after:")) {
+                int pid;
+                if (Int32.TryParse(arg.Substring(7), out pid)) try {
+                    using (var previous = Process.GetProcessById(pid)) previous.WaitForExit(10000);
+                } catch (ArgumentException) {}
+            }
+            EventWaitHandle existing;
+            if (EventWaitHandle.TryOpenExisting(@"Local\Monexus.Workspace.Show", out existing)) { existing.Dispose(); return 0; }
+        }
         Mutex installer;
         if (Mutex.TryOpenExisting(InstallPaths.InstallerMutex, out installer)) {
             installer.Dispose();
-            MessageBox.Show("Monexus setup is running. Open the workspace when setup finishes.", "Monexus Workspace");
+            if (!isReceiver) MessageBox.Show("Monexus setup is running. Open the workspace when setup finishes.", "Monexus Workspace");
             return 1;
         }
-        foreach (var argument in args) if (NoticeAddress.IsMatch(argument)) {
+        foreach (var argument in args) if (NoticeAddress.IsMatch(argument) || MeetingAddress.IsMatch(argument)) {
             using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(InstallPaths.UninstallKey, true))
-                if (key != null) key.SetValue("PendingNotice", argument);
+                if (key != null) key.SetValue(MeetingAddress.IsMatch(argument) ? "PendingMeeting" : "PendingNotice", argument);
         }
         bool first;
-        using(var signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Monexus.Workspace.Show", out first)) {
-            if(!first) { signal.Set(); if (report != null) report.Write("Activated the existing Monexus window."); return 0; }
+        using(var signal = new EventWaitHandle(false, EventResetMode.AutoReset, isReceiver ? @"Local\Monexus.Invites.Active" : @"Local\Monexus.Workspace.Show", out first)) {
+            if(!first) { if (!isReceiver) signal.Set(); if (report != null) report.Write("Activated the existing Monexus window."); return 0; }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new WorkspaceWindow(signal));
+            if (!isReceiver) InstallPaths.SignalQuit("Monexus.Invites");
+            Application.Run(new WorkspaceWindow(signal, isReceiver));
         }
         return 0;
     }
-    WorkspaceWindow(EventWaitHandle signal) {
+    WorkspaceWindow(EventWaitHandle signal) : this(signal, false) {}
+    WorkspaceWindow(EventWaitHandle signal, bool invitationsOnly) {
+        receiver = invitationsOnly;
+        receiveWhenClosed = !receiver && signal != null && InstallPaths.InviteStartupEnabled();
         showEvent=signal;Text="Monexus Workspace " + BuildVersion.Value;MinimumSize=new Size(880,600);
         if (signal == null) { ShowInTaskbar = false; Opacity = 0; return; }
         var screen=Screen.PrimaryScreen.WorkingArea;Width=Math.Min(1440,screen.Width);Height=Math.Min(900,screen.Height);
         StartPosition=FormStartPosition.CenterScreen;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         var menu=new ContextMenuStrip();menu.Items.Add("Open Monexus Workspace",null,delegate { RestoreWorkspace(); });menu.Items.Add("Quit Monexus Workspace",null,delegate { quitting=true;Close(); });
-        tray.Text=Text;tray.Icon=Icon;tray.ContextMenuStrip=menu;tray.Visible=true;
+        tray.Text=Text;tray.Icon=Icon;tray.ContextMenuStrip=menu;tray.Visible=!receiver;
+        if (receiver) { Opacity=0; ShowInTaskbar=false; }
         tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)RestoreWorkspace();};
         Shown+=StartWebView;
-        FormClosing+=(s,e)=>{if(!quitting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
+        quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, InstallPaths.QuitEvent(receiver ? "Monexus.Invites" : "Monexus"));
+        quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, (o,t) => {
+            if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(() => { receiveWhenClosed = false; Close(); }));
+        }, null, Timeout.Infinite, true);
+        FormClosing += async (s,e) => {
+            quitting = true;
+            if (callsClosed || activeCalls.Count == 0 || e.CloseReason != CloseReason.UserClosing) return;
+            e.Cancel = true;
+            if (closingCalls) return;
+            closingCalls = true;
+            var completions = new List<Task>();
+            foreach (var child in new List<Form>(activeCalls)) {
+                var done = new TaskCompletionSource<bool>();
+                child.FormClosed += (o,evt) => done.TrySetResult(true);
+                completions.Add(done.Task);
+                var content = child.Tag as WebView2;
+                if (content != null && content.CoreWebView2 != null) try {
+                    content.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"workspace_shutdown\"}");
+                } catch (InvalidOperationException) { done.TrySetResult(true); }
+            }
+            await Task.WhenAny(Task.WhenAll(completions), Task.Delay(8000));
+            callsClosed = true;
+            if (!IsDisposed) Close();
+        };
+        FormClosed += (s,e) => {
+            quitWait.Unregister(null); quitEvent.Dispose();
+            foreach (var card in messages.ToArray()) card.Dispose();
+            if (invitePrompt != null) invitePrompt.Dispose();
+            if (!receiver && receiveWhenClosed && e.CloseReason == CloseReason.UserClosing)
+                try { LaunchInviteReceiver(); } catch (Exception error) { StartupReport().Failure(error); }
+        };
         FormClosed+=(s,e)=>{if(showWait!=null)showWait.Unregister(null);tray.Visible=false;tray.Dispose();};
     }
-    void RestoreWorkspace(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();OpenPendingNotice();}
+    void RestoreWorkspace(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();OpenPendingNotice();if(workspaceEnv!=null)OpenPendingMeeting(workspaceEnv);}
     static void ConfigureView(CoreWebView2 core) {
         core.Settings.AreDevToolsEnabled=false;
         core.Settings.AreHostObjectsAllowed=false;
@@ -218,18 +309,19 @@ internal class WorkspaceWindow : Form {
             if(existing.WindowState==FormWindowState.Minimized)existing.WindowState=FormWindowState.Normal;
             existing.Activate();return;
         }
-        var child=new Form { Text=title+" · Monexus",Icon=Icon,Size=new Size(960,720),
+        var child=new MeetingCallWindow { Text=title+" · Monexus",Icon=Icon,Size=new Size(960,720),
             MinimumSize=new Size(420,360),StartPosition=FormStartPosition.CenterParent };
         if(isCall)callWindows[address]=child;
-        child.FormClosed+=(s,e)=>{if(isCall)callWindows.Remove(address);};
+        child.FormClosed+=(s,e)=>{activeCalls.Remove(child);if(isCall)callWindows.Remove(address);};
         var content=new WebView2 { Dock=DockStyle.Fill };
+        child.Tag=content;
         child.Controls.Add(content);
         bool activeCall=false,allowClose=false;
         PresenterControls controls=null;
         Action dismissControls=()=>{if(controls!=null){controls.Dispose();controls=null;}};
         child.FormClosed+=(s,e)=>dismissControls();
         child.FormClosing+=(s,e)=>{
-            if(!isCall || allowClose || e.CloseReason!=CloseReason.UserClosing)return;
+            if(quitting || !isCall || allowClose || e.CloseReason!=CloseReason.UserClosing)return;
             if(activeCall && content.CoreWebView2!=null) {
                 e.Cancel=true;
                 content.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"close_call\"}");
@@ -244,9 +336,10 @@ internal class WorkspaceWindow : Form {
             if(child.IsDisposed)return;
             var core=content.CoreWebView2;
             ConfigureView(core);
+            child.Shortcut=action=>core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="meeting_shortcut",action}));
             Action reportPin=()=>core.PostWebMessageAsJson(child.TopMost ?
                 "{\"kind\":\"pin_state\",\"pinned\":true}" : "{\"kind\":\"pin_state\",\"pinned\":false}");
-            core.ProcessFailed+=(s,e)=>{if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited){activeCall=false;dismissControls();}};
+            core.ProcessFailed+=(s,e)=>{if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited){activeCall=false;activeCalls.Remove(child);child.Shortcuts(false);dismissControls();}};
             core.WebMessageReceived+=(s,e)=>{
                 if(!Local(e.Source))return;
                 try {
@@ -256,7 +349,8 @@ internal class WorkspaceWindow : Form {
                         case "open_window":OpenWorkspaceWindow(env,Convert.ToString(message["url"]),Convert.ToString(message["title"]));break;
                         case "toggle_pin":child.TopMost=!child.TopMost;reportPin();break;
                         case "get_pin":reportPin();break;
-                        case "call_active":activeCall=isCall && Convert.ToBoolean(message["active"]);if(!activeCall)dismissControls();break;
+                        case "call_active":activeCall=isCall && Convert.ToBoolean(message["active"]);if(activeCall)activeCalls.Add(child);else activeCalls.Remove(child);if(!activeCall){child.Shortcuts(false);dismissControls();}break;
+                        case "meeting_shortcuts":child.Shortcuts(activeCall && Convert.ToBoolean(message["enabled"]));break;
                         case "share_controls":
                             if(!activeCall || !Convert.ToBoolean(message["sharing"])){dismissControls();break;}
                             if(controls==null) {
@@ -419,11 +513,13 @@ internal class WorkspaceWindow : Form {
     }
 
     async void StartWebView(object sender,EventArgs args) {
-        showWait=ThreadPool.RegisterWaitForSingleObject(showEvent,(o,t)=>{if(!IsDisposed)BeginInvoke(new Action(RestoreWorkspace));},null,Timeout.Infinite,false);
+        if (!receiver) showWait=ThreadPool.RegisterWaitForSingleObject(showEvent,(o,t)=>{if(!IsDisposed)BeginInvoke(new Action(RestoreWorkspace));},null,Timeout.Infinite,false);
         string stage = "open your Monexus profile";
         try {
             if(String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER")))InstallPaths.EnsureRoot();
             var env=await OpenWorkspaceProfile();
+            workspaceEnv=env;
+            if(receiver) Hide();
             if (switchedScaling) SavedScaling(windowsScaling);
             var core=view.CoreWebView2;
             stage = "configure the workspace window";
@@ -442,7 +538,7 @@ internal class WorkspaceWindow : Form {
             };
             plugins = new PluginLibrary(this, () => reportPlugin(""));
             FormClosed += (s,e) => plugins.Dispose();
-            plugins.Restore();
+            if (!receiver) plugins.Restore();
             core.WebMessageReceived+=async (s,e)=>{
                 if(!Local(e.Source))return;
                 try {
@@ -450,6 +546,28 @@ internal class WorkspaceWindow : Form {
                     string command=Convert.ToString(msg["command"]);
                     if(command=="open_window")OpenWorkspaceWindow(env,Convert.ToString(msg["url"]),Convert.ToString(msg["title"]));
                     if(command=="unread_badge")SetBadge(Convert.ToInt32(msg["count"]));
+                    if(command=="invite_receiver" && !receiver) {
+                        receiveWhenClosed = Convert.ToBoolean(msg["enabled"]) && File.Exists(ReceiverPath);
+                        if (String.Equals(Path.GetDirectoryName(AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)), InstallPaths.Root, StringComparison.OrdinalIgnoreCase))
+                            InstallPaths.ConfigureInviteStartup(receiveWhenClosed ? ReceiverPath : null);
+                    }
+                    if(command=="receiver_done" && receiver) { Close(); return; }
+                    if(command=="join_invited" && receiver) {
+                        string address = "monexus-workspace:meeting/" + msg["account"] + "/" + msg["room"];
+                        if (MeetingAddress.IsMatch(address)) InstallPaths.StartInstalledExecutable(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Monexus.exe"), address);
+                    }
+                    if(command=="dismiss_invite" && Convert.ToString(msg["room"]) == inviteRoom && invitePrompt != null) ((MeetingInvitation)invitePrompt).Dismiss();
+                    if(command=="meeting_invite") {
+                        string room=Convert.ToString(msg["room"]);
+                        if(invitePrompt!=null) invitePrompt.Dispose();
+                        inviteRoom=room;
+                        var prompt=new MeetingInvitation(Convert.ToString(msg["caller"]), Convert.ToString(msg["title"]), join=>{
+                            if (!IsDisposed) core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="meeting_invite_action",room,join}));
+                        });
+                        invitePrompt=prompt;
+                        prompt.FormClosed+=(o,evt)=>{if(invitePrompt==prompt)invitePrompt=null;};
+                        prompt.Show();
+                    }
                     if(command=="meeting_alarm"){
                         meetingAlarm.Stop();
                         double delay=Convert.ToDouble(msg["delay"]);
@@ -478,14 +596,23 @@ internal class WorkspaceWindow : Form {
                     if(command=="tray")Hide();
                     if(command=="restore")RestoreWorkspace();
                     if(command=="window_state")core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="window_state",visible=Visible,minimized=WindowState==FormWindowState.Minimized}));
-                    if(command=="notifications_ready"){notificationAccount=Convert.ToString(msg["account"]);OpenPendingNotice();}
+                    if(command=="notifications_ready"){
+                        var account=Convert.ToString(msg["account"]);
+                        if(account!=notificationAccount) foreach(var card in messages.ToArray()) card.Close();
+                        notificationAccount=account;OpenPendingNotice();OpenPendingMeeting(env);
+                    }
+                    if(command=="reply_result" && Convert.ToString(msg["account"])==notificationAccount)
+                        foreach(var card in messages.ToArray()) if(card.Signal==Convert.ToString(msg["signal"]))card.Result(Convert.ToString(msg["error"]));
                     if(command=="deliver_notification"){
                         bool sound=Convert.ToBoolean(msg["sound"]),banner=Convert.ToBoolean(msg["banner"]);
                         string title=Convert.ToString(msg["title"]),body=Convert.ToString(msg["body"]);
                         string signal=msg.ContainsKey("signal") ? Convert.ToString(msg["signal"]) : "";
                         string launch=msg.ContainsKey("account") ? "monexus-workspace:notice/"+msg["account"]+"/"+signal : "";
                         if(!NoticeAddress.IsMatch(launch))launch="monexus-workspace:open";
-                        if(banner && (!Visible || WindowState==FormWindowState.Minimized || GetForegroundWindow()!=Handle)){
+                        if(banner && msg.ContainsKey("channel") && !String.IsNullOrEmpty(Convert.ToString(msg["channel"]))) {
+                            ShowChatAlert(core,Convert.ToString(msg["account"]),signal,title,body,Convert.ToString(msg["conversation"]));
+                            if(sound)System.Media.SystemSounds.Asterisk.Play();
+                        } else if(banner && (!Visible || WindowState==FormWindowState.Minimized || GetForegroundWindow()!=Handle)){
                             try { Banner(title,body,sound,launch); core.PostWebMessageAsJson("{\"kind\":\"notification_delivery\",\"method\":\"windows\",\"accepted\":true}"); }
                             catch (Exception error) {
                                 core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="notification_delivery",method="windows",accepted=false,hresult=error.HResult}));
@@ -512,10 +639,11 @@ internal class WorkspaceWindow : Form {
                 };
                 core.NavigationCompleted += loaded;
             }
-            core.Navigate(Origin+"/index.html");
+            core.Navigate(Origin+"/index.html" + (receiver ? "?receiver=meetings" : ""));
         } catch (WebView2RuntimeNotFoundException missingRuntime) {
             StartupReport().Failure(missingRuntime);
             string setup = Path.Combine(InstallPaths.Root, "MonexusSetup.exe");
+            if (receiver) { Close(); return; }
             if (File.Exists(setup)) {
                 if (MessageBox.Show(this, "Microsoft Edge WebView2 is missing. Run Monexus setup to install it now?", Text,
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) {
@@ -527,7 +655,7 @@ internal class WorkspaceWindow : Form {
         } catch (Exception error) {
             if (!restartForScaling) {
                 if (lastProfileStep == null) StartupReport().Failure(error);
-                ShowStartupError(lastProfileStep == "Initialize the WebView2 controller" ?
+                if (!receiver) ShowStartupError(lastProfileStep == "Initialize the WebView2 controller" ?
                     "start the browser inside the workspace window" : stage, error);
             }
             quitting = true; Close();

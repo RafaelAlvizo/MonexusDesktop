@@ -15,7 +15,7 @@ import {
   ChevronLeft,
 } from 'lucide-react';
 import { newId, mayContribute } from '../../functions/core/model.mjs';
-import { Btn, ErrorText, Label, Modal, useJob, useLoad } from '../ui.jsx';
+import { Btn, ErrorText, Label, Modal, useJob, useLoad, useViewRefresh } from '../ui.jsx';
 import { quickMenu } from '../Navigation.jsx';
 import NoteBody from './NoteBody.jsx';
 import { PeoplePicker } from './Sharing.jsx';
@@ -239,6 +239,7 @@ export default function Notes({ api, me, members, contributions, initialNote, in
       window.removeEventListener('focus', refresh);
     };
   }, [book]);
+  useViewRefresh("notes", () => { catalog.refresh(); book.reload().catch(e => setError(e.message)); });
   const notes = records.map((r) => r.note),
     mine = notes.filter((n) => n.owner === me.id);
   const projects = [

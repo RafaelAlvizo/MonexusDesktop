@@ -5,7 +5,7 @@ import {
   Ellipsis,
   File,
   FileText,
-  Folder,
+  Folder, LayoutGrid, List,
   Image,
   Link2,
   LockKeyhole,
@@ -26,7 +26,33 @@ const typeNames = {
   environment: 'Environment file',
   credential: 'Credential',
 };
+const imageName = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
+function Thumbnail({ api, item, icon:Icon }) {
+  const ref = useRef(null), [url,setUrl] = useState('');
+  useEffect(() => {
+    if (!item.file || !item.ready || !(item.mime?.startsWith('image/') || imageName.test(item.name))) return;
+    const limit = 8 * 1024 * 1024;
+    if (item.size > limit) return;
+    const abort = new AbortController();
+    let objectUrl;
+    const observer = new IntersectionObserver(async entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      try {
+        const response = await api.fileResponse(item.file,abort.signal);
+        if (Number(response.headers.get('Content-Length')) > limit) { abort.abort(); return; }
+        const blob = await response.blob();
+        if (!abort.signal.aborted && blob.size <= limit) { objectUrl = URL.createObjectURL(blob); setUrl(objectUrl); }
+      } catch { /* Keep the file icon if a preview cannot load. */ }
+    });
+    observer.observe(ref.current);
+    return () => { abort.abort(); observer.disconnect(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [api,item.file,item.ready,item.mime,item.size,item.name]);
+  return <span ref={ref} className={'drive-thumbnail ' + item.kind}>
+    {url ? <img src={url} alt="" onError={() => setUrl('')}/> : <Icon strokeWidth={1.35}/>}</span>;
+}
 export default function FileBrowser({
+  drive = false, api,
   name,
   path,
   navigate,
@@ -45,7 +71,9 @@ export default function FileBrowser({
   tools,
 }) {
   const [menu, setMenu] = useState(null),
-    [order, sort] = useState('name');
+    [order, sort] = useState('name'),
+    [layout, arrange] = useState(() => localStorage.getItem('monexus.drive.view.' + uid) || 'grid');
+  const grid = drive && layout === 'grid';
   const popup = useRef(null),
     trigger = useRef(null);
   function close(focus = false) {
@@ -128,7 +156,7 @@ export default function FileBrowser({
     </button>
   );
   return (
-    <section className="file-browser">
+    <section className={"file-browser" + (drive ? " drive-explorer" : "")}>
       <div className="browser-chrome">
         <nav className="browser-path" aria-label="Folder path">
           <IconButton
@@ -160,6 +188,10 @@ export default function FileBrowser({
       </div>
       <div className="browser-tools">
         <div className="row wrap">{tools}</div>
+        {drive && <div className="drive-layout" aria-label="Drive view">{[['grid',LayoutGrid],['list',List]].map(([value,Icon]) =>
+          <button key={value} aria-label={value + ' view'} aria-pressed={value === layout} onClick={() => {
+            arrange(value); localStorage.setItem('monexus.drive.view.' + uid,value);
+          }}><Icon size={16}/></button>)}</div>}
         <select
           aria-label="Sort items"
           value={order}
@@ -170,12 +202,22 @@ export default function FileBrowser({
           <option value="type">File type</option>
         </select>
       </div>
-      <div className="file-columns">
+      <div className={drive ? 'drive-body' : undefined}>
+      {drive && <nav className="drive-folders" aria-label="Drive folders">
+        <button aria-current={!path.length ? 'location' : undefined} onClick={() => navigate([])}><Folder size={16}/>{name}</button>
+        {path.map((f,i) => <button key={f.id} aria-current={i === path.length-1 ? 'location' : undefined}
+          style={{paddingLeft:12 + Math.min(i+1,5)*9}} onClick={() => navigate(path.slice(0,i+1))}><Folder size={15}/>{f.name}</button>)}
+        {list.filter(n => n.kind === 'folder').map(f => <button key={f.id}
+          style={{paddingLeft:12 + Math.min(path.length+1,5)*9}} onClick={() => open(f)}><Folder size={15}/>{f.name}</button>)}
+      </nav>}
+      <div className={drive ? "drive-contents" : undefined}>
+      {!grid && <div className="file-columns">
         <span>Name</span>
         <span>Type</span>
         <span>Access</span>
         <span />
-      </div>
+      </div>}
+      <div className={grid ? "drive-grid" : undefined}>
       {list.map((n) => {
         const Icon =
           n.kind === 'folder'
@@ -190,7 +232,7 @@ export default function FileBrowser({
         return (
           <div
             key={n.id}
-            className="file-row"
+            className={grid ? "drive-item" : "file-row"}
             onContextMenu={(e) => show(e, n)}
             onKeyDown={(e) => {
               if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))
@@ -198,9 +240,9 @@ export default function FileBrowser({
             }}
           >
             <button className="file-title" onClick={() => open(n)}>
-              <span className={'file-symbol ' + n.kind}>
+              {grid ? <Thumbnail api={api} item={n} icon={Icon}/> : <span className={'file-symbol ' + n.kind}>
                 <Icon size={19} />
-              </span>
+              </span>}
               <span>
                 {n.name}
                 {n.kind === 'file' && !n.ready && (
@@ -208,14 +250,14 @@ export default function FileBrowser({
                 )}
               </span>
             </button>
-            <span>{typeNames[n.kind] || n.kind}</span>
+            {!grid && <><span>{typeNames[n.kind] || n.kind}</span>
             <span className="file-access">
               {n.acl
                 ? accessSummary(n, uid)
                 : n.managed
                   ? 'Shared with you'
                   : 'Reference grants'}
-            </span>
+            </span></>}
             <IconButton
               icon={Ellipsis}
               label={'Actions for ' + n.name}
@@ -224,6 +266,7 @@ export default function FileBrowser({
           </div>
         );
       })}
+      </div>
       {!list.length && !page.loading && !page.error && (
         <div className="resource-empty">
           {search ? <Search size={28} /> : <Folder size={32} />}
@@ -231,6 +274,7 @@ export default function FileBrowser({
         </div>
       )}
       <More page={page} />
+      </div></div>
       {menu && (
         <div
           ref={popup}

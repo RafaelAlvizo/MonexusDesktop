@@ -35,6 +35,8 @@ $license = Get-ChildItem -LiteralPath $sdk -Filter 'LICENSE*' -File | Select-Obj
 if ($license) { Copy-Item $license.FullName (Join-Path $stage 'WebView2-LICENSE.txt') }
 Copy-Item (Join-Path $rootPath 'dist') (Join-Path $stage 'web') -Recurse
 Copy-Item -LiteralPath (Join-Path $rootPath 'src/models/LICENSE.txt') -Destination (Join-Path $stage 'MediaPipe-LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $rootPath 'node_modules\@sapphi-red\web-noise-suppressor\LICENSE') -Destination (Join-Path $stage 'Noise-suppressor-LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $rootPath 'desktop\MeetingAudio-LICENSE.txt') -Destination $stage
 $fontLicense = Join-Path $rootPath 'node_modules\@fontsource-variable\inter\LICENSE'
 if (Test-Path $fontLicense) { Copy-Item $fontLicense (Join-Path $stage 'Inter-LICENSE.txt') }
 $icon = Join-Path $rootPath 'desktop\icons\icon.ico'
@@ -56,8 +58,9 @@ $catalog = Join-Path $output ('catalog-' + [guid]::NewGuid().ToString('N') + '.c
 [IO.File]::WriteAllText($catalog, ('internal static class BuddyPackage { public const string Hash = "' + $buddyHash + '"; }'))
 $pluginHost = Join-Path $rootPath 'desktop\PluginLibrary.cs'
 $hostArgs = @("/out:$stage\Monexus.exe",$versionSource,"/r:$stage\Microsoft.Web.WebView2.Core.dll","/r:$stage\Microsoft.Web.WebView2.WinForms.dll",'/r:System.Web.Extensions.dll',"/r:$framework\System.Runtime.WindowsRuntime.dll","/r:$($facade.FullName)","/r:$winmd\Windows.Foundation.winmd","/r:$winmd\Windows.UI.winmd","/r:$winmd\Windows.Data.winmd","$rootPath\desktop\Host.cs")
-& $compiler @baseArgs @hostArgs $catalog $pluginHost '/r:System.Net.Http.dll' (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\PresenterControls.cs')
+& $compiler @baseArgs @hostArgs $catalog $pluginHost '/r:System.Net.Http.dll' (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\PresenterControls.cs') (Join-Path $rootPath 'desktop\MeetingInvitation.cs') (Join-Path $rootPath 'desktop\MessageAlert.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Windows host compilation failed.' }
+Copy-Item (Join-Path $stage 'Monexus.exe') (Join-Path $stage 'Monexus.Invites.exe')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $payload = Join-Path $output ('payload-' + [guid]::NewGuid().ToString('N') + '.zip')
 [IO.Compression.ZipFile]::CreateFromDirectory($stage,$payload,[IO.Compression.CompressionLevel]::Optimal,$false)

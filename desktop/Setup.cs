@@ -37,100 +37,65 @@ internal static class Setup {
         return client;
     }
     static void ShowUpdate() {
-        string source = null;
-        string assetUrl = null, expectedHash = null;
-        Version available = null;
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-        var current = new Version(Version);
-        using (var form = new Form()) {
-            form.Text = "Update Monexus Workspace";
-            form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            form.StartPosition = FormStartPosition.CenterScreen;
-            form.FormBorderStyle = FormBorderStyle.FixedDialog;
-            form.MaximizeBox = false;
-            form.MinimizeBox = false;
-            form.ClientSize = new Size(464, 195);
-            form.Font = SystemFonts.MessageBoxFont;
-            var heading = new Label { Text = "Monexus Workspace " + Version + " is installed", AutoSize = true, Left = 20, Top = 18 };
-            heading.Font = new Font(form.Font, FontStyle.Bold);
-            var status = new Label { Left = 20, Top = 53, Width = 425, Height = 84 };
-            var apply = new Button { Left = 260, Top = 147, Width = 184, Height = 31 };
-            var browse = new Button { Text = "Choose installer...", Left = 20, Top = 147, Width = 155, Height = 31 };
-            Action refresh = delegate {
-                Version found = InstallerVersion(source);
-                bool newer = found != null && found > current;
-                status.Text = newer ? "Version " + found + " is available in your installer folder." :
-                    found == null ? "Choose the latest installer shared by your team to check for an update." :
-                    "Your saved installer folder has no newer version. You can also choose an installer shared by your team.";
-                apply.Text = newer ? "Install version " + found : "Open installed app";
-            };
-            form.Shown += async delegate {
-                apply.Enabled = browse.Enabled = false;
-                status.Text = "Checking GitHub Releases...";
+        try {
+            Version current = new Version(Version), available;
+            string download;
+            using (var web = GitHubClient()) {
+                var json = web.DownloadString("https://api.github.com/repos/RafaelAlvizo/MonexusDesktop/releases/latest");
+                var release = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
+                string tag = (string)release["tag_name"];
+                if (!System.Text.RegularExpressions.Regex.IsMatch(tag, @"^v\d+\.\d+\.\d+$"))
+                    throw new InvalidDataException("Unexpected release version.");
+                available = new Version(tag.Substring(1));
+                if (available <= current) { MessageBox.Show("You are up to date.", Product); return; }
+                var assets = (System.Collections.IEnumerable)release["assets"];
+                var asset = assets.Cast<Dictionary<string,object>>().Single(a => (string)a["name"] == InstallerName);
+                string expected = Convert.ToString(asset["digest"]);
+                if (!System.Text.RegularExpressions.Regex.IsMatch(expected, "^sha256:[0-9a-f]{64}$"))
+                    throw new InvalidDataException("The release has no installer checksum.");
+                if (MessageBox.Show("Install newest version?", Product, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                var folder = Directory.CreateDirectory(Path.Combine(InstallPaths.EnsureRoot(), "Updates", available.ToString()));
+                download = Path.Combine(folder.FullName, InstallerName);
+                string temp = Path.Combine(folder.FullName, Guid.NewGuid().ToString("N") + ".exe");
                 try {
-                    using (var web = GitHubClient()) {
-                        var json = await web.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/RafaelAlvizo/MonexusDesktop/releases/latest"));
-                        var release = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
-                        string tag = (string)release["tag_name"];
-                        if (!System.Text.RegularExpressions.Regex.IsMatch(tag, @"^v\d+\.\d+\.\d+$")) throw new InvalidDataException("Unexpected release version.");
-                        available = new Version(tag.Substring(1));
-                        if (available > current) {
-                            var assets = (System.Collections.IEnumerable)release["assets"];
-                            var asset = assets.Cast<Dictionary<string,object>>().Single(a => (string)a["name"] == InstallerName);
-                            expectedHash = Convert.ToString(asset["digest"]);
-                            if (!System.Text.RegularExpressions.Regex.IsMatch(expectedHash, "^sha256:[0-9a-f]{64}$")) throw new InvalidDataException("Installer checksum is missing.");
-                            assetUrl = "https://github.com/RafaelAlvizo/MonexusDesktop/releases/download/" + tag + "/" + InstallerName;
-                            status.Text = "Version " + available + " is available from GitHub.";
-                            apply.Text = "Install version " + available;
-                        } else status.Text = "You are up to date.";
-                    }
-                } catch (Exception error) { assetUrl = null; status.Text = "Could not check GitHub Releases. " + error.Message; }
-                finally { if (!form.IsDisposed) apply.Enabled = browse.Enabled = true; }
-            };
-            browse.Click += delegate {
-                using (var picker = new OpenFileDialog { Title = "Choose the Monexus installer shared by your team", Filter = "Monexus installer (*.exe)|*.exe" }) {
-                    if (picker.ShowDialog(form) != DialogResult.OK) return;
-                    if (InstallerVersion(picker.FileName) == null) { MessageBox.Show(form, "Choose a Monexus Workspace installer from version 1.2.0 or later."); return; }
-                    assetUrl = null; source = picker.FileName;
-                    refresh();
-                }
-            };
-            apply.Click += async delegate {
-                var found = InstallerVersion(source);
-                var installed = InstalledApp;
+                    web.DownloadFile("https://github.com/RafaelAlvizo/MonexusDesktop/releases/download/" + tag + "/" + InstallerName, temp);
+                    string digest = "sha256:" + BitConverter.ToString(Digest(temp)).Replace("-", "").ToLowerInvariant();
+                    if (digest != expected || InstallerVersion(temp) != available) throw new InvalidDataException("Release verification failed.");
+                    if (File.Exists(download)) File.Replace(temp, download, null); else File.Move(temp, download);
+                } finally { if (File.Exists(temp)) File.Delete(temp); }
+            }
+            InstallPaths.StartInstalledExecutable(download, "/quiet /relaunch /wait:" + Process.GetCurrentProcess().Id);
+        } catch (Exception error) {
+            if (MessageBox.Show(error.Message + "\n\nChoose a local update installer?", Product,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            using (var picker = new OpenFileDialog { Filter = "Monexus installer (*.exe)|*.exe" }) {
+                if (picker.ShowDialog() != DialogResult.OK) return;
+                var found = InstallerVersion(picker.FileName);
+                if (found == null || found <= new Version(Version)) { MessageBox.Show("Choose a newer Monexus installer.", Product); return; }
+                if (MessageBox.Show("Install newest version?", Product, MessageBoxButtons.YesNo) == DialogResult.Yes)
+                    InstallPaths.StartInstalledExecutable(picker.FileName, "/quiet /relaunch /wait:" + Process.GetCurrentProcess().Id);
+            }
+        }
+    }
+    static void CloseInstalledApps() {
+        // The registered quit event also reaches a hidden tray window. Older versions only hide on WM_CLOSE.
+        foreach (string name in new[] { "Monexus", "Monexus.Invites" }) {
+            foreach (var process in Process.GetProcessesByName(name)) using (process) {
                 try {
-                    foreach (var process in Process.GetProcessesByName("Monexus")) {
-                        using (process) {
-                            if (process.SessionId == Process.GetCurrentProcess().SessionId && (assetUrl != null || (found != null && found > current) || !String.Equals(installed, process.MainModule.FileName, StringComparison.OrdinalIgnoreCase))) {
-                                MessageBox.Show(form, "Monexus is running. Save your work, right-click Monexus in the system tray, and select Quit Monexus Workspace. Then click this button again.");
-                                return;
-                            }
-                        }
+                    if (process.SessionId != Process.GetCurrentProcess().SessionId) continue;
+                    string executable = process.MainModule.FileName;
+                    string directory = Path.GetDirectoryName(executable);
+                    if (!String.Equals(Path.GetDirectoryName(directory), Root, StringComparison.OrdinalIgnoreCase) ||
+                        !Path.GetFileName(directory).StartsWith("app-", StringComparison.OrdinalIgnoreCase)) continue;
+                    bool signaled = InstallPaths.SignalQuit(name);
+                    if (!signaled || !process.WaitForExit(11000)) {
+                        process.CloseMainWindow();
+                        if (!process.WaitForExit(2000)) process.Kill();
                     }
-                    if (assetUrl != null) {
-                        browse.Enabled = apply.Enabled = false;
-                        status.Text = "Downloading and verifying version " + available + "...";
-                        var folder = Directory.CreateDirectory(Path.Combine(Root, "Updates", available.ToString()));
-                        string download = Path.Combine(folder.FullName, InstallerName);
-                        using (var web = GitHubClient()) await web.DownloadFileTaskAsync(new Uri(assetUrl), download);
-                        if (form.IsDisposed) return;
-                        using (var stream = File.OpenRead(download))
-                        using (var hash = SHA256.Create()) {
-                            string digest = "sha256:" + BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
-                            if (digest != expectedHash || InstallerVersion(download) != available) throw new InvalidDataException("Release verification failed.");
-                        }
-                        Process.Start(download, "/wait:" + Process.GetCurrentProcess().Id);
-                        form.Close();
-                        return;
-                    }
-                    if (found != null && found > current) Process.Start(source);
-                    else InstallPaths.StartInstalledExecutable(installed, "");
-                    form.Close();
-                } catch (Exception error) { if (!form.IsDisposed) { browse.Enabled = apply.Enabled = true; status.Text = error.Message; } }
-            };
-            form.Controls.AddRange(new Control[] { heading, status, browse, apply });
-            refresh();
-            form.ShowDialog();
+                    if (!process.WaitForExit(10000)) throw new IOException("Windows could not close the installed workspace.");
+                } catch (InvalidOperationException) { if (!process.HasExited) throw; }
+            }
         }
     }
     static string[] PayloadNames(){using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))using(var z=new ZipArchive(s,ZipArchiveMode.Read)){var names=new System.Collections.Generic.List<string>();foreach(var e in z.Entries)names.Add(e.FullName.Replace('/','\\'));return names.ToArray();}}
@@ -211,8 +176,6 @@ internal static class Setup {
 
     static string InstallFiles(SetupOptions options, DesktopReport report, Action<int,string> progress) {
         progress(0, "Checking your installation folder and running apps.");
-        if(Process.GetProcessesByName("Monexus").Any(p=>p.SessionId==Process.GetCurrentProcess().SessionId))
-            throw new IOException("Save your work and choose Quit Monexus Workspace in the system tray before installing.");
         bool upgraded = false;
         using (var key = Registry.CurrentUser.OpenSubKey(UninstallKey)) {
             report.Write("Requested action: " + options.Action + "; previously installed version: " + (key == null ? "none" : Convert.ToString(key.GetValue("DisplayVersion"))));
@@ -235,6 +198,7 @@ internal static class Setup {
             using(var z=new ZipArchive(s,ZipArchiveMode.Read)) z.ExtractToDirectory(staged);
             progress(1, "Checking Microsoft Edge WebView2.");
             WebViewPrerequisite.EnsureInstalled(staged, text => progress(1, text), report.Write);
+            CloseInstalledApps();
             var cleanup=MigrateLegacy();
             progress(2, "Installing and verifying workspace files.");
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
@@ -282,6 +246,10 @@ internal static class Setup {
                 k.SetValue("DisplayName",Product);k.SetValue("DisplayVersion",Version);k.SetValue("UpdateSource",setup);k.SetValue("Publisher","Monexus");k.SetValue("DisplayIcon",exe);k.SetValue("InstallLocation",Root);k.SetValue("UninstallString","\""+setup+"\" /uninstall");
                 k.SetValue("DesktopShortcut",options.Desktop ? 1 : 0);k.SetValue("UpdateShortcut",options.UpdateDesktop ? 1 : 0);
             }
+            if (InstallPaths.InviteStartupEnabled()) {
+                try { InstallPaths.ConfigureInviteStartup(Path.Combine(versionDir, "Monexus.Invites.exe")); }
+                catch (Exception error) { report.Failure(error); }
+            }
             foreach(var finish in cleanup) {
                 try { finish(); } catch(IOException ex) { report.Write("Legacy cleanup: " + ex.Message); }
                 catch(UnauthorizedAccessException ex) { report.Write("Legacy cleanup: " + ex.Message); }
@@ -315,6 +283,8 @@ internal static class Setup {
         }
     }
     static void Uninstall(){
+        CloseInstalledApps();
+        InstallPaths.ConfigureInviteStartup(null);
         PluginLibrary.RemoveFiles();
         var app=Path.Combine(Root,"app-"+Version);
         foreach(var name in PayloadNames()){var f=Path.Combine(app,name);if(File.Exists(f))File.Delete(f);}
@@ -328,14 +298,26 @@ internal static class Setup {
     [STAThread] static int Main(string[] args){
         bool silent=Array.Exists(args,a=>a.Equals("/quiet",StringComparison.OrdinalIgnoreCase)),remove=Array.Exists(args,a=>a.Equals("/uninstall",StringComparison.OrdinalIgnoreCase));
         Application.EnableVisualStyles();
-        if(Array.Exists(args,a=>a.Equals("/update",StringComparison.OrdinalIgnoreCase))){ShowUpdate();return 0;}
+        if(Array.Exists(args,a=>a.Equals("/update",StringComparison.OrdinalIgnoreCase))){
+            bool first;
+            using(var guard=new System.Threading.Mutex(true, @"Local\Monexus.UpdateCheck",out first)) { if(first) ShowUpdate(); }
+            return 0;
+        }
+        bool reopen = Array.IndexOf(args, "/relaunch") >= 0;
+        if (!remove && !silent) using (var installed = Registry.CurrentUser.OpenSubKey(UninstallKey)) {
+            Version previous;
+            if (installed != null && System.Version.TryParse(installed.GetValue("DisplayVersion") as string, out previous) && previous < new Version(Version)) {
+                if (MessageBox.Show("Install newest version?", Product, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 0;
+                silent = true; reopen = true;
+            }
+        }
         if(remove&&!silent&&MessageBox.Show("Uninstall Monexus Workspace for this user?",Product,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return 0;
         try{
             if(remove&&String.Equals(Application.ExecutablePath,Path.Combine(Root,"MonexusSetup.exe"),StringComparison.OrdinalIgnoreCase)){
                 string helper=Path.Combine(Root,"Monexus-Uninstall-"+Guid.NewGuid().ToString("N")+".exe");File.Copy(Application.ExecutablePath,helper);
                 Process.Start(helper,"/uninstall /quiet /wait:"+Process.GetCurrentProcess().Id);return 0;
             }
-            foreach(string a in args)if(a.StartsWith("/wait:")){int pid;if(Int32.TryParse(a.Substring(6),out pid))try{Process.GetProcessById(pid).WaitForExit(10000);}catch(ArgumentException){}}
+            foreach(string a in args)if(a.StartsWith("/wait:")){int pid;if(Int32.TryParse(a.Substring(6),out pid))try{using(var previous=Process.GetProcessById(pid))if(!previous.WaitForExit(30000))throw new IOException("The previous installer is still running.");}catch(ArgumentException){}}
             if (remove) { WithInstallerLock(() => { Uninstall(); return ""; }); return 0; }
             var options = new SetupOptions(args, silent, UpdateShortcut);
             var report = DesktopReport.Create("Setup");
@@ -346,11 +328,12 @@ internal static class Setup {
             try {
                 string note = Install(options, report, (step, detail) => {});
                 report.Write("Installation verified. " + note);
+                if (reopen) InstallPaths.StartInstalledExecutable(InstalledApp, report.LaunchArgument);
                 if (note.Length != 0) Console.Error.WriteLine(note);
             } catch (Exception error) {
                 report.Failure(error); Console.Error.WriteLine("Setup report: " + report.FileName); throw;
             }
             return 0;
-        }catch(Exception e){if(!silent)MessageBox.Show(e.Message,Product,MessageBoxButtons.OK,MessageBoxIcon.Error);else Console.Error.WriteLine(e.Message);return 1;}
+        }catch(Exception e){if(!silent || reopen)MessageBox.Show(e.Message,Product,MessageBoxButtons.OK,MessageBoxIcon.Error);else Console.Error.WriteLine(e.Message);return 1;}
     }
 }

@@ -47,7 +47,7 @@ import {
   Label,
   Check,
   ErrorText,
-  useJob,
+  useJob, useViewRefresh,
   useLoad,
   Empty,
   Attachments,
@@ -1076,6 +1076,7 @@ export default function Channels({
       window.removeEventListener('focus', reload);
     };
   }, [api, generation]);
+  useViewRefresh("channels", () => refresh(n => n + 1));
   const raw =
     list.find((c) => c.id === selected) ||
     (direct?.id === selected ? direct : null) ||

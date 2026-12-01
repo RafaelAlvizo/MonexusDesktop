@@ -3,7 +3,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
-  Clock3,
   History,
   Pencil,
   Settings2,
@@ -44,7 +43,7 @@ function time(at, zone) {
   return new Date(at).toLocaleTimeString(undefined, {
     timeZone: zone,
     hour: 'numeric',
-    minute: '2-digit',
+    minute: '2-digit', timeZoneName: 'short',
   });
 }
 function Versions({ api, report, zone, close }) {
@@ -85,9 +84,7 @@ function ReminderSettings({ api, members, close, saved }) {
   return (
     <Modal title="EOD reminders" onClose={close}>
       <div className="form-body scroll">
-        <p className="with-icon">
-          <Clock3 size={16} /> Daily at 2:20 PM
-        </p>
+
         {value && (
           <>
             <Label name="Who gets the pop-up?">
@@ -117,6 +114,9 @@ function ReminderSettings({ api, members, close, saved }) {
                 />
               </>
             )}
+            <Label name="Daily reminder time">
+              <input type="time" required value={value.time ?? '14:20'} onChange={e => patch({ time: e.target.value })} />
+            </Label>
             <Label name="Reminder time zone">
               <input
                 list="eod-zones"
@@ -146,7 +146,7 @@ function ReminderSettings({ api, members, close, saved }) {
         <Btn onClick={close}>Cancel</Btn>
         <Btn
           kind="primary"
-          disabled={!value || job.busy}
+          disabled={!value || value.time === '' || !value.zone.trim() || job.busy}
           onClick={() =>
             job.run(async () => {
               await api.command('eod.configure', value);
@@ -244,6 +244,7 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
     admin = isAdmin(me),
     job = useJob();
   const activeDay = day || today;
+  useEffect(() => api.watchEodSchedule(() => bump(n => n + 1), tell), [api]);
   useEffect(() => {
     if (requested) setDay(requested.day || '');
   }, [requested]);
@@ -307,7 +308,7 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
       page;
     do {
       page = await api.command('eod.day', {
-        ...(activeDay ? { day: activeDay } : {}),
+        ...(day ? { day } : {}),
         cursor,
       });
       items.push(...page.items);
@@ -317,7 +318,7 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
       ...page,
       items: items.sort((a, b) => a.name.localeCompare(b.name)),
     };
-  }, [api, visible, activeDay, version, me.role]);
+  }, [api, visible, day, today, version, me.role]);
   const data = reports.data,
     displayDay = data?.day || activeDay;
   const close = () => {
@@ -329,8 +330,6 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
       const selected = displayDay;
       const report = await api.command('eod.own', { day: selected });
       opened.current = selected;
-      if (selected === today)
-        localStorage.setItem('monexus.eod.seen.' + me.id, selected);
       setEditor({ day: selected, report, draft: drafts.current.get(selected) });
     });
   }
@@ -368,14 +367,14 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
               <input
                 type="date"
                 aria-label="Report date"
-                max={today}
+                max={data?.today || today}
                 value={displayDay || ''}
                 onChange={(e) => setDay(e.target.value)}
               />
               <IconButton
                 label="Next day"
                 icon={ChevronRight}
-                disabled={!displayDay || displayDay >= today}
+                disabled={!displayDay || displayDay >= (data?.today || today)}
                 onClick={() => setDay(step(displayDay, 1))}
               />
               <Btn onClick={() => setDay('')}>Today</Btn>
@@ -388,7 +387,7 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
           </div>
           {displayDay && (
             <div className="report-day">
-              <h2>{dateLabel(displayDay)}</h2>
+              <h2>{dateLabel(displayDay)}</h2>{data && <small>{data.zone}</small>}
               {admin && data && <span>{data.items.length} submitted</span>}
             </div>
           )}
@@ -476,8 +475,7 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
           }
           saved={(r) => {
             drafts.current.delete(r.day);
-            if (r.day === today)
-              localStorage.setItem('monexus.eod.seen.' + me.id, r.day);
+            if (r.day === today || !today) localStorage.setItem('monexus.eod.seen.' + me.id, r.day);
             close();
             bump((n) => n + 1);
             tell('Your EOD report was sent to admins.');

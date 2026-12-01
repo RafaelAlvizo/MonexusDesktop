@@ -224,3 +224,8 @@
   margin: auto;
   color: var(--dim);
 }
+
+.wb-group-frame { fill:transparent; stroke:var(--accent); stroke-width:1; stroke-dasharray:6 4; vector-effect:non-scaling-stroke; cursor:move; }
+.wb-marquee { pointer-events:none; fill:#388de127; stroke:#387fc4; stroke-width:1.5; stroke-dasharray:5 3; vector-effect:non-scaling-stroke; }
+.wb-object.selected { filter:drop-shadow(0 0 2px #367ad9); }
+.wb-cursor-name { font:600 12px Inter,sans-serif; paint-order:stroke; stroke:white; stroke-width:3px; }

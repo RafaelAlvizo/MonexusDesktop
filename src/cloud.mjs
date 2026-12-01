@@ -315,6 +315,38 @@ async function getWorkspace(user) {
         f.deleteDoc(ref).catch(() => {});
       };
     },
+    canvasPresence(board, update, fail) {
+      const col = f.collection(db, 'canvases',board,'visitors'), device = f.doc(col), ttl = 45000;
+      let rows = [], position = null, timer, live = true, last = 0, offset = 0;
+      const clock = r.onValue(r.ref(rt,'.info/serverTimeOffset'), s => { offset = s.val() || 0; });
+      const render = () => update(rows.filter(row => row.at > Date.now() + offset - ttl));
+      const sub = f.onSnapshot(f.query(col,f.where('at','>',f.Timestamp.fromMillis(Date.now() - ttl - 60000))), snap => {
+        rows = snap.docs.filter(d => d.id !== device.id).map(d => {
+          const row = d.data({serverTimestamps:'estimate'}); return {...row, device:d.id, at:row.at?.toMillis() || 0};
+        }); render();
+      }, fail);
+      function send() {
+        clearTimeout(timer); timer = null;
+        if (!live || document.hidden) return;
+        last = Date.now();
+        f.setDoc(device,{uid, at:f.serverTimestamp(), x:position?.[0] ?? null, y:position?.[1] ?? null}).catch(e => { if (live) fail(e); });
+      }
+      function cursor(point) {
+        position = point?.map(n => Math.max(-100000,Math.min(100000,Math.round(n)))) || null;
+        if (!timer) timer = setTimeout(send,Math.max(0,last + 180 - Date.now()));
+      }
+      const clear = () => f.deleteDoc(device).catch(() => {});
+      const wake = () => { if (document.hidden) { position=null; clearTimeout(timer); timer=null; clear(); } else send(); };
+      const heartbeat = setInterval(() => { send(); render(); },12000);
+      wake(); document.addEventListener('visibilitychange',wake); window.addEventListener('pagehide',clear);
+      return { cursor, close() {
+        live=false; clearTimeout(timer); clearInterval(heartbeat); sub(); clock(); clear();
+        document.removeEventListener('visibilitychange',wake); window.removeEventListener('pagehide',clear);
+      }};
+    },
+    watchInvitationMembers(cb, fail) {
+      return f.onSnapshot(f.collection(db, 'members'), s => cb(s.docs.map(d => d.data())), fail);
+    },
     watchMeetings(cb, fail) {
       return f.onSnapshot(
         f.query(
@@ -350,6 +382,9 @@ async function getWorkspace(user) {
         },
         fail,
       );
+    },
+    watchEodSchedule(update, fail) {
+      return f.onSnapshot(f.doc(db,'config','eodClock'), update, fail);
     },
     watchClock(cb) {
       return r.onValue(r.ref(rt, '.info/serverTimeOffset'), (snap) =>
@@ -624,7 +659,7 @@ async function getWorkspace(user) {
       return key;
     },
     fileBlob: async (key, signal) => (await response('fileDownload', key, signal)).blob(),
-    fileResponse: (key) => response('fileDownload', key),
+    fileResponse: (key, signal) => response('fileDownload', key, signal),
     vaultResponse: (key) => response('vaultAccess', key),
     vaultRead: async (key) => (await response('vaultAccess', key)).blob(),
   };

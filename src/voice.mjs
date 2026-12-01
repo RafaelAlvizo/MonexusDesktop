@@ -151,6 +151,10 @@ export function voiceRoom({
           dispose(p);
       for (const row of live) if (!peers.has(row.uid)) add(row);
     },
+    updateIce(servers) {
+      ice = servers;
+      for (const peer of peers.values()) peer.pc.setConfiguration({ ...peer.pc.getConfiguration(), iceServers:servers });
+    },
     async microphone(track) {
       mic = track;
       await Promise.all(

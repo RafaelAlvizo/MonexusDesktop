@@ -18,7 +18,7 @@ import {
   ZoomIn,
   ZoomOut,
   Maximize,
-  Trash2,
+  Trash2, Undo2, Users,
   PanelsTopLeft,
 } from 'lucide-react';
 import { Btn, ErrorText, Label, Modal, More, usePages, useJob } from '../ui.jsx';
@@ -67,6 +67,7 @@ function useCanvas(api, id, room, session) {
   const [doc, setDoc] = useState(null),
     [error, setError] = useState(''),
     [saving, setSaving] = useState(false);
+  const history = useRef([]);
   const live = useRef(false),
     base = useRef(null),
     pending = useRef([]),
@@ -94,10 +95,12 @@ function useCanvas(api, id, room, session) {
     } catch (e) {
       if (/permission-denied|not-found/.test(e.code || '')) {
         base.current = null;
+        history.current = [];
         pending.current = [];
         paint();
       } else if (/invalid-argument|failed-precondition/.test(e.code || '') && pending.current.length) {
-        pending.current.shift();
+        const rejected = pending.current.shift();
+        history.current = history.current.filter(entry => entry.editId !== rejected.editId);
         paint();
       }
       if (live.current) setError(e.message);
@@ -115,14 +118,28 @@ function useCanvas(api, id, room, session) {
       clearInterval(timer);
     };
   }, [refresh]);
-  function change(patch) {
-    if (!base.current?.canEdit) return;
+  function enqueue(patch) {
     pending.current.push(patch);
     setDoc(pending.current.reduce(applyPatch, base.current));
     setSaving(true);
     refresh();
   }
-  return { doc, error, saving, change, refresh };
+  function change(patch) {
+    if (!base.current?.canEdit) return;
+    const before = pending.current.reduce(applyPatch,base.current), after = applyPatch(before,patch);
+    const old = new Map(before.elements.map(e => [e.id,e])), next = new Map(after.elements.map(e => [e.id,e]));
+    const inverse = { add:before.elements.filter(e => !next.has(e.id)), remove:after.elements.filter(e => !old.has(e.id)).map(e => e.id),
+      update:before.elements.filter(e => next.has(e.id) && next.get(e.id) !== e),
+      ...(before.name !== after.name ? {name:before.name} : {}) };
+    const editId = newId('edit');
+    history.current = [...history.current.slice(-49), { editId, inverse }];
+    enqueue({...patch, editId});
+  }
+  function undo() {
+    const previous = base.current?.canEdit && history.current.pop();
+    if (previous) enqueue({...previous.inverse, undoOf:previous.editId, editId:newId('edit')});
+  }
+  return { doc, error, saving, change, refresh, undo, canUndo:history.current.length > 0 };
 }
 function NotePicker({ api, onPick, close }) {
   const notes = usePages(api, 'notes.list', {}),
@@ -155,6 +172,8 @@ function NotePicker({ api, onPick, close }) {
 function Sharing({ api, doc, members, close, refresh }) {
   const [mode, setMode] = useState(doc.audience || 'team'),
     [shared, setShared] = useState(doc.shared || []),
+    [editMode, setEditMode] = useState(doc.editMode || 'contributors'),
+    [editors, setEditors] = useState(doc.editors || []),
     job = useJob();
   return (
     <Modal title="Share whiteboard" onClose={close}>
@@ -174,6 +193,14 @@ function Sharing({ api, doc, members, close, refresh }) {
             change={setShared}
           />
         )}
+        <Label name="Who can edit">
+          <select value={editMode} onChange={e => setEditMode(e.target.value)}>
+            <option value="contributors">Workspace contributors with access</option>
+            <option value="selected">Selected editors</option><option value="owner">Only me</option>
+          </select>
+        </Label>
+        {editMode === 'selected' && <PeoplePicker label="Editors" value={editors} change={setEditors}
+          options={members.filter(m => m.active && m.id !== doc.by && (mode !== 'selected' || shared.includes(m.id)))}/>}
         <ErrorText error={job.error} />
       </div>
       <footer>
@@ -183,7 +210,7 @@ function Sharing({ api, doc, members, close, refresh }) {
           disabled={job.busy}
           onClick={() =>
             job.run(async () => {
-              await api.command('canvas.access', { id: doc.id, rev: doc.rev, audience: mode, shared });
+              await api.command('canvas.access', { id: doc.id, rev: doc.rev, audience: mode, shared, editMode, editors });
               await refresh();
               close();
             })
@@ -316,9 +343,11 @@ function ResizeHandles({ item, zoom, nodes }) {
   );
 }
 export function CanvasEditor({ api, me, members, id, room = '', session = '', back }) {
-  const { doc, error, change, refresh, saving } = useCanvas(api, id, room, session);
+  const { doc, error, change, refresh, saving, undo, canUndo } = useCanvas(api, id, room, session);
   const [mode, tool] = useState('select'),
-    [selected, pick] = useState(''),
+    [selection, setSelection] = useState([]),
+    [box, setBox] = useState(null), [groupMoves, setGroupMoves] = useState(null),
+    [visitors, setVisitors] = useState([]), [visitError, setVisitError] = useState(''),
     [color, paint] = useState('#488576'),
     [font, setFont] = useState('sans-serif');
   const [view, setView] = useState({ x: 100, y: 100, z: 1 }),
@@ -326,6 +355,16 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
     [dialog, setDialog] = useState(''),
     [draft, setDraft] = useState(''),
     [editing, setEditing] = useState('');
+  const selected = selection.length === 1 ? selection[0] : '';
+  const pick = id => setSelection(id ? [id] : []);
+  const visits = useRef(null);
+  useEffect(() => {
+    if (!doc) return;
+    setVisitError('');
+    const subscription = api.canvasPresence(id,setVisitors,e => setVisitError(e.message));
+    visits.current = subscription;
+    return () => { visits.current = null; subscription.close(); };
+  }, [api,id,!!doc,room,session]);
   const surface = useRef(),
     gesture = useRef(),
     labelInput = useRef(),
@@ -338,8 +377,20 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
     ? elements.some((e) => e.id === preview.id)
       ? elements.map((e) => (e.id === preview.id ? preview : e))
       : [...elements, preview]
-    : elements;
+    : groupMoves ? elements.map(e => groupMoves.get(e.id) || e) : elements;
   const nodes = new Map(display.filter(isNode).map((e) => [e.id, e]));
+  const groupItems = selection.length > 1 ? display.filter(e => selection.includes(e.id) && e.kind !== 'line') : [];
+  const outlines = groupItems.map(boundsOf);
+  let groupFrame;
+  if (outlines.length && !box && !editing && can && mode === 'select') {
+    const pad = 5 / view.z;
+    const x = Math.min(...outlines.map(rect => rect.left)) - pad;
+    const y = Math.min(...outlines.map(rect => rect.top)) - pad;
+    groupFrame = {
+      x, y, width:Math.max(...outlines.map(rect => rect.right)) + pad - x,
+      height:Math.max(...outlines.map(rect => rect.bottom)) + pad - y,
+    };
+  }
   useEffect(() => {
     if (editing) {
       labelInput.current?.focus();
@@ -382,9 +433,19 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
     } else if (handle && can && item) {
       gesture.current = { handle, obj: item };
     } else if (mode === 'select') {
-      pick(id || '');
-      if (!can || !obj || obj.kind === 'line') return;
-      gesture.current = { obj, x, y };
+      surface.current.focus();
+      if (!can) { pick(id); return; }
+      if (e.target.closest('[data-group-frame]')) {
+        gesture.current = { group:groupItems, x, y };
+      } else if (!obj) {
+        pick(''); gesture.current = { box:true, x, y }; setBox({ x,y,width:0,height:0 });
+      } else {
+        const ids = selection.includes(id) ? selection : [id];
+        setSelection(ids);
+        if (ids.length > 1) gesture.current = { group:elements.filter(i => ids.includes(i.id) && i.kind !== 'line'), x, y };
+        else if (obj.kind !== 'line') gesture.current = { obj, x, y };
+        else return;
+      }
     } else if (can && mode === 'line') {
       if (!isNode(obj)) return;
       if (selected && selected !== id) {
@@ -417,8 +478,29 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
     e.target.setPointerCapture(e.pointerId);
   }
   function move(e) {
+    const point = pos(e);
+    if (can) visits.current?.cursor(point);
     const g = gesture.current;
     if (!g) return;
+    if (g.box) {
+      const [x,y] = point, left=Math.min(g.x,x), top=Math.min(g.y,y), right=Math.max(g.x,x), bottom=Math.max(g.y,y);
+      setBox({x:left,y:top,width:right-left,height:bottom-top});
+      const inside = (px,py) => px >= left && px <= right && py >= top && py <= bottom;
+      setSelection(elements.filter(item => {
+        if (item.kind === 'line') {
+          const a=nodes.get(item.from), b=nodes.get(item.to);
+          return a && b && inside(a.x,a.y) && inside(b.x,b.y);
+        }
+        const rect=boundsOf(item); return inside(rect.left,rect.top) && inside(rect.right,rect.bottom);
+      }).map(item => item.id));
+      return;
+    }
+    if (g.group) {
+      const dx=point[0]-g.x, dy=point[1]-g.y;
+      g.moves = g.group.map(item => item.points ? {...item,points:item.points.map(([x,y]) => [x+dx,y+dy])} :
+        { ...item,x:item.x+dx,y:item.y+dy });
+      setGroupMoves(new Map(g.moves.map(item => [item.id,item]))); return;
+    }
     if (g.pan) {
       if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 4) return;
       g.moved = true;
@@ -460,7 +542,8 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
   function end(e, cancel) {
     const g = gesture.current;
     gesture.current = null;
-    showPreview(null);
+    showPreview(null); setBox(null); setGroupMoves(null);
+    if (!cancel && g?.moves?.length) change({update:g.moves});
     if (!cancel && g?.right && !g.moved) openMenu(e, g.obj);
     if (!cancel && g?.last) change(g.fresh ? { add: [g.last] } : { update: [g.last] });
   }
@@ -500,7 +583,7 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
     ]);
   }
   function remove(id) {
-    change({ remove: [id] });
+    change({ remove: selection.includes(id) || !id ? selection : [id] });
     pick('');
   }
   function fit() {
@@ -537,6 +620,13 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
       if (doc.elements.length) fit();
     }
   }, [doc]);
+  useEffect(() => {
+    const key = e => {
+      if (!can || dialog || editing || e.target.closest?.('input,textarea,select,[contenteditable=true]') || document.querySelector('[aria-modal="true"]:not(.call-overlay)')) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+    };
+    window.addEventListener('keydown',key); return () => window.removeEventListener('keydown',key);
+  });
   if (!doc)
     return (
       <section className="wb-loading">
@@ -554,6 +644,8 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
         )}
         <strong>{doc.name}</strong>
         <small>{saving ? 'Saving…' : can ? '' : 'View only'}</small>
+        <Btn icon={Users} onClick={() => setDialog('visitors')}>{new Set([me.id,...visitors.map(v => v.uid)]).size} here</Btn>
+        {can && <Btn icon={Undo2} disabled={!canUndo} title="Undo (Ctrl+Z)" onClick={undo}>Undo</Btn>}
         {!room && doc.by === me.id && (
           <>
             <Btn
@@ -583,6 +675,7 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
           }}
           onPointerDown={down}
           onPointerMove={move}
+          onPointerLeave={() => visits.current?.cursor(null)}
           onPointerUp={(e) => end(e, false)}
           onPointerCancel={(e) => end(e, true)}
           onDoubleClick={(e) => {
@@ -595,7 +688,7 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
             if (e.nativeEvent.button !== 2 && !gesture.current) openMenu(e, item);
           }}
           onKeyDown={(e) => {
-            if (can && selected && ['Delete', 'Backspace'].includes(e.key)) {
+            if (can && selection.length && ['Delete', 'Backspace'].includes(e.key)) {
               e.preventDefault();
               remove(selected);
             }
@@ -606,13 +699,14 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
           }}
         >
           <g transform={'translate(' + view.x + ' ' + view.y + ') scale(' + view.z + ')'}>
+            {groupFrame && <rect data-group-frame="true" className="wb-group-frame" {...groupFrame}/>}
             {[...display]
               .sort((a, b) => (a.kind !== 'line') - (b.kind !== 'line'))
               .map((e) => (
                 <Shape
                   key={e.id}
                   item={e}
-                  selected={selected === e.id}
+                  selected={selection.includes(e.id)}
                   nodes={nodes}
                   editor={
                     editing === e.id &&
@@ -640,6 +734,14 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
                   }
                 />
               ))}
+            {box && <rect className="wb-marquee" {...box}/>}
+            {visitors.filter(v => v.uid !== me.id && v.x != null).map(v => {
+              const person = members.find(p => p.id === v.uid);
+              const hue = [...v.uid].reduce((n,c) => n*31 + c.charCodeAt(0) >>> 0,0) % 360;
+              return <g key={v.device} pointerEvents="none" transform={'translate('+v.x+' '+v.y+') scale('+1/view.z+')'} fill={'hsl('+hue+' 55% 34%)'}>
+                <path d="M0 0L3 17L7 11L14 9Z" stroke="white" strokeWidth="1.5"/>
+                <text className="wb-cursor-name" x="12" y="22">{person?.name || 'Teammate'}</text></g>;
+            })}
             {can && !editing && mode === 'select' && item && (
               <ResizeHandles
                 item={preview?.id === item.id ? preview : item}
@@ -702,8 +804,8 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
               ))}
             </select>
             {isNode(item) && <button onClick={() => edit(item)}>Edit text</button>}
-            {item && (
-              <button aria-label="Remove selected" onClick={() => remove(item.id)}>
+            {selection.length > 0 && (
+              <button aria-label="Remove selected" onClick={() => remove(selected)}>
                 <Trash2 size={15} />
               </button>
             )}
@@ -727,7 +829,10 @@ export function CanvasEditor({ api, me, members, id, room = '', session = '', ba
           </button>
         </div>
       </div>
-      <ErrorText error={error} />
+      <ErrorText error={error || visitError} />
+      {dialog === 'visitors' && <Modal title="On this whiteboard" onClose={() => setDialog('')}><div className="form-body">
+        {[...new Set([me.id,...visitors.map(v => v.uid)])].map(uid => <strong key={uid}>{members.find(p => p.id === uid)?.name || 'Teammate'}{uid === me.id ? ' (you)' : ''}</strong>)}
+      </div></Modal>}
       {dialog === 'share' && <Sharing {...{ api, doc, members, refresh }} close={() => setDialog('')} />}
       {dialog === 'note' && (
         <NotePicker

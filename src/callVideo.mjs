@@ -1,5 +1,5 @@
 // Keep the physical camera separate from the optional processed WebRTC track.
-export function callVideo({ devices, send, changed, failed, initialEffect = { mode:'none' }, processCamera }) {
+export function callVideo({ devices, send, sendAudio = async () => {}, changed, failed, initialEffect = { mode:'none' }, processCamera }) {
   let current = null, source = '', deviceId = '', restoreCamera = false;
   let effect = initialEffect, pending = Promise.resolve();
   const lifetime = new AbortController();
@@ -36,6 +36,7 @@ export function callVideo({ devices, send, changed, failed, initialEffect = { mo
       if (input && (!track || track.readyState === 'ended' || input.getVideoTracks()[0].readyState === 'ended'))
         throw Error('The video device stopped.');
       await send(track || null);
+      await sendAudio(kind === 'screen' ? input?.getAudioTracks?.()[0] || null : null);
       if (stopped()) return;
       release(current, input);
       current = next;
@@ -47,7 +48,10 @@ export function callVideo({ devices, send, changed, failed, initialEffect = { mo
       }).catch(failed);
       changed({ stream:next?.output || null, source });
     } catch (e) {
-      if (!stopped()) await send(current?.output.getVideoTracks()[0] || null).catch(() => {});
+      if (!stopped()) {
+        await send(current?.output.getVideoTracks()[0] || null).catch(() => {});
+        await sendAudio(source === 'screen' ? current?.input.getAudioTracks?.()[0] || null : null).catch(() => {});
+      }
       throw e;
     } finally {
       if (next !== current) release(next, current?.input);
@@ -77,6 +81,18 @@ export function callVideo({ devices, send, changed, failed, initialEffect = { mo
       if (source === 'camera') await replace(current.input, 'camera', value);
       effect = value;
     }),
+    stopCamera: () => queue(async () => {
+      restoreCamera = false;
+      if (source === 'camera') await replace(null, '');
+    }),
+    stopScreen: () => queue(async () => { if (source === 'screen') await stopSharing(); }),
+    present: stream => {
+      const result = queue(async () => {
+        restoreCamera = source === 'camera';
+        await replace(stream, 'screen');
+      });
+      return result.finally(() => { if (current?.input !== stream) release({ input:stream }); });
+    },
     share: () => queue(async () => {
       if (source === 'screen') return stopSharing();
       const stream = await devices.getDisplayMedia({ video:true, audio:false });

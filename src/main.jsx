@@ -22,7 +22,7 @@ import {
   Menu,
   LogIn,
   ChevronDown,
-  ExternalLink,
+  ExternalLink, RefreshCw,
   ShieldCheck,
   ArrowUpRight,
   Download,
@@ -45,6 +45,7 @@ import {
   useJob,
   humanError,
 } from './ui.jsx';
+import { ChatAlert } from './views/ChatAlert.jsx';
 import Board from './views/Board.jsx';
 import Directory from './views/Directory.jsx';
 const Admin = lazy(() => import('./views/Admin.jsx')),
@@ -175,13 +176,14 @@ function App({ showRelease }) {
     [activeBoard, selectBoard] = useState(''),
     [view, setView] = useState('boards'),
     [showAuth, authDialog] = useState(false),
-    [prefs, setPrefs] = useState(defaultPrefs),
+    [prefs, setPrefs] = useState(defaultPrefs), [prefsAccount, setPrefsAccount] = useState(null),
     [notice, setNotice] = useState(''),
     [rail, setRail] = useState(false),
     [jump, setJump] = useState(null),
     [newBoard, newBoardSet] = useState(0),
     [channelId, setChannelId] = useState(''),
     [inboxMessage, setInboxMessage] = useState(null);
+  const [chatAlerts, setChatAlerts] = useState([]);
   const presence = useRef('Online'),
     settings = useRef(prefs), navigation = useRef(0);
   settings.current = prefs;
@@ -214,13 +216,15 @@ function App({ showRelease }) {
     const previous = localStorage.getItem('monexus.resource.' + next.uid);
     setView(detached || (nav.some(([k]) => k === previous) ? previous : 'boards'));
     requestMeeting(null);
+    setPrefs(defaultPrefs); setPrefsAccount(null);
     setApi(next);
     authDialog(false);
   };
   const leave = () => {
+    if (!detached) nativeAction("invite_receiver", { enabled:false });
     restore.current++;
     if (!detached) localStorage.removeItem('monexus.live');
-    setProfileId('');
+    setProfileId(''); setChatAlerts([]);
     navigation.current++;
     setCompose(null); setSharedItem(null); setNotice('');
     setChannelId('');
@@ -268,7 +272,7 @@ function App({ showRelease }) {
         }
       },
     );
-    const offSettings = api.watchSettings(setPrefs, tell);
+    const offSettings = api.watchSettings(value => { if (live) { setPrefs(value); setPrefsAccount(api.uid); } }, tell);
     const offAuth = api.watchSession(() => {
       if (live) leave();
     });
@@ -287,6 +291,9 @@ function App({ showRelease }) {
     if (!me) return;
     return api.watchDeliveryPolicy(deliveryAudience(me), p => { setPolicy(p); setPolicyError(''); }, e => setPolicyError(e.message));
   }, [api, me?.role]);
+  useEffect(() => {
+    if (!detached && me && prefsAccount === api.uid) nativeAction('invite_receiver', { enabled:prefs.closedInvites !== false });
+  }, [me?.id, prefs.closedInvites, prefsAccount]);
   const profile = space.members.find(person => person.id === profileId);
   function popOut(view, params = {}, name = '') {
     const url = new URL(location.pathname, location.origin);
@@ -358,10 +365,14 @@ function App({ showRelease }) {
             body: e.body,
             banner: !!e.banner && p.banners,
             sound: !!e.sound && p.sound, account: api.uid, signal: e.id,
+            channel:e.message ? e.channel : '', conversation:e.conversation || '',
           });
           return;
         }
-        if (e.banner && p.banners) tell({kind:'workspace_banner',title:e.title,body:e.body,signal:e.id});
+        if (e.banner && p.banners) {
+          if (e.message && e.channel) setChatAlerts(old => [...old.filter(n => n.id !== e.id),e].slice(-4));
+          else tell({kind:'workspace_banner',title:e.title,body:e.body,signal:e.id});
+        }
         if (e.sound && p.sound) {
           try {
             const ctx = new AudioContext(),
@@ -419,7 +430,16 @@ function App({ showRelease }) {
   useEffect(() => {
     if (!desktop || !me || detached) return;
     const receive = e => {
-      if (e.data?.kind === 'open_notification' && e.data.account === api.uid) openSignal(e.data.signal);
+      if (e.data?.account !== api.uid) return;
+      if (e.data.kind === 'open_notification') openSignal(e.data.signal);
+      if (e.data.kind === 'reply_notification') {
+        const {signal,body,requestId} = e.data;
+        api.command('notification.detail',{id:signal}).then(n => {
+          if (!n?.channel || !n.message) throw Error('This conversation is unavailable.');
+          return api.command('channel.post',{channel:n.channel,id:requestId,body});
+        }).then(() => nativeAction('reply_result',{signal,account:api.uid,error:''}),
+          error => nativeAction('reply_result',{signal,account:api.uid,error:humanError(error)}));
+      }
     };
     desktop.addEventListener('message', receive);
     nativeAction('notifications_ready', { account: api.uid });
@@ -605,10 +625,13 @@ function App({ showRelease }) {
             <ChevronRight size={13} />
             <strong>{title}</strong>
           </div>
-          {detached && <WindowPin />}
+          {detached && <div className="row"><IconButton icon={RefreshCw} label={'Refresh ' + title}
+            onClick={() => window.dispatchEvent(new Event('monexus-refresh-' + view))}/><WindowPin /></div>}
           {!detached && <div className="top-actions">
             {windowViews.has(view) && view !== 'channels' && <Btn icon={ExternalLink}
               onClick={() => popOut(view)}>Open in new window</Btn>}
+            {windowViews.has(view) && <IconButton icon={RefreshCw} label={'Refresh ' + title}
+              onClick={() => window.dispatchEvent(new Event('monexus-refresh-' + view))}/>}
             {desktop && (
               <Btn icon={Download} onClick={() => nativeAction('update')}>
                 Update
@@ -679,7 +702,7 @@ function App({ showRelease }) {
             onAttendance={setInMeeting}
             visible={view === 'calendar' || view === 'meetings'}
             request={meetingRequest}
-            reminders={!detached}
+            reminders={!detached && prefsAccount === api.uid}
             callRoom={detached === 'meetings' ? windowParams.get('room') || '' : ''}
           />}
         </Suspense>
@@ -723,6 +746,11 @@ function App({ showRelease }) {
       {showAuth && (
         <SignIn onClose={() => authDialog(false)} connect={connect} />
       )}
+      {!!chatAlerts.length && <aside className="chat-alerts" aria-label="Message notifications">
+        {chatAlerts.map(n => <ChatAlert key={n.id} notice={n} person={space.members.find(p => p.id === n.sender)}
+          close={() => setChatAlerts(old => old.filter(x => x.id !== n.id))}
+          open={() => openSignal(n.id)} reply={(body,id) => api.command('channel.post',{channel:n.channel,body,id})}/>)}
+      </aside>}
       {notice && (
         <div
           className="toast"
@@ -779,10 +807,46 @@ function Workspace() {
     <footer><small>Find these notes in Inbox → Updates.</small><Btn kind="primary" onClick={() => show(false)}>Got it</Btn></footer>
   </Modal>}</>;
 }
+function InviteReceiver() {
+  const [api, connect] = useState(null), [members, setMembers] = useState([]),
+    [prefs, setPrefs] = useState(null), [policy, setPolicy] = useState(null);
+  const done = () => nativeAction('receiver_done');
+  useEffect(() => {
+    let live = true, retry;
+    async function restore() {
+      if (!localStorage.getItem('monexus.live')) { done(); return; }
+      try {
+        const { authenticate } = await import('./cloud.mjs');
+        const session = await authenticate('restore');
+        if (live) connect(session);
+      } catch (e) {
+        if (!live) return;
+        if (/sign in to continue|approve|verify your email/i.test(e.message) || e.code === 'auth/user-disabled') done();
+        else retry = setTimeout(restore, 30000);
+      }
+    }
+    restore();
+    return () => { live = false; clearTimeout(retry); };
+  }, []);
+  const me = members.find(member => member.id === api?.uid);
+  useEffect(() => {
+    if (!api) return;
+    const fail = e => { if (/permission-denied|unauthenticated/.test(e.code)) done(); };
+    const stops = [api.watchSession(done), api.watchInvitationMembers(setMembers, fail),
+      api.watchSettings(value => { setPrefs(value); if (value.closedInvites === false) done(); }, fail)];
+    return () => stops.forEach(stop => stop());
+  }, [api]);
+  useEffect(() => {
+    if (!me) return;
+    if (!me.active) { done(); return; }
+    return api.watchDeliveryPolicy(deliveryAudience(me), setPolicy, () => setPolicy(null));
+  }, [me?.id, me?.active, me?.role]);
+  return me && prefs && policy && <Suspense fallback={null}><Meetings {...{api,me,members,prefs,policy}} receiver tell={() => {}} /></Suspense>;
+}
 function SetupCheck() {
   useEffect(() => { window.chrome?.webview?.postMessage('monexus-setup-ready'); }, []);
   return <main>Monexus Workspace</main>;
 }
 createRoot(document.getElementById('root')).render(
-  windowParams.get('setup-check') === '1' ? <SetupCheck /> : <Workspace />,
+  windowParams.get('setup-check') === '1' ? <SetupCheck /> : desktop && windowParams.get('receiver') === 'meetings' ? <InviteReceiver/> : <Workspace />,
 );

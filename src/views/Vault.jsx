@@ -22,7 +22,7 @@ import {
   ErrorText,
   useJob,
   useLoad,
-  usePages,
+  usePages, useViewRefresh,
   saveFile,
 } from '../ui.jsx';
 function Register({ api, saved, onClose }) {
@@ -327,6 +327,7 @@ export default function Vault({ api, me, members, tell, contributions }) {
     [moving, setMoving] = useState(null),
     page = usePages(api, 'vault.list', { folder: path.at(-1)?.id || '' }),
     job = useJob();
+  useViewRefresh('vault',page.refresh);
   React.useEffect(
     () => () => {
       if (reveal?.url) URL.revokeObjectURL(reveal.url);

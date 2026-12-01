@@ -4,7 +4,8 @@ import {
   profileImage,
 } from './ConnectionSettings.jsx';
 import React, { useEffect, useRef, useState } from 'react';
-import { getMeetingRingtone, meetingRingtones, meetingSoundEnabled, ringMeeting, setMeetingRingtone, setMeetingSound } from '../meetingAudio.mjs';
+import { desktop } from '../native.mjs';
+import { ringtoneVolume, setRingtoneVolume, getMeetingRingtone, meetingRingtones, meetingSoundEnabled, ringMeeting, setMeetingRingtone, setMeetingSound } from '../meetingAudio.mjs';
 import { Btn, Label, Check, Tabs, ErrorText, useJob } from '../ui.jsx';
 import {
   eventGroups, deliverySetting, policyAllows, supportsInbox,
@@ -65,6 +66,7 @@ export default function Preferences({
     [name, setName] = useState(me?.name || ''),
     [ringtone, setRingtone] = useState(() => meetingSoundEnabled(me.id, 'ringtone')),
     [ringtoneChoice, chooseRingtone] = useState(() => getMeetingRingtone(me.id)),
+    [ringVolume, setRingVolume] = useState(() => ringtoneVolume(me.id)),
     preview = useRef(null),
     job = useJob(),
     patch = (o) => set({ ...p, ...o });
@@ -74,6 +76,7 @@ export default function Preferences({
       await api.command('profile.save', { name, prefs: p, photo });
       setMeetingSound(me.id, 'ringtone', ringtone);
       setMeetingRingtone(me.id, ringtoneChoice);
+      setRingtoneVolume(me.id, ringVolume);
       onPrefs(p);
       tell('Settings saved.');
     });
@@ -194,10 +197,16 @@ export default function Preferences({
           >
             Play notification sounds
           </Check>
+          {desktop && <Check checked={p.closedInvites !== false} onChange={e => patch({closedInvites:e.target.checked})}>
+            Receive meeting invitations when the workspace is closed
+          </Check>}
           <Check checked={ringtone} onChange={e => setRingtone(e.target.checked)}>
             Ring for incoming calls and meeting starts on this device
           </Check>
           <div className="row wrap">
+            <Label name={'Ringtone volume · ' + Math.round(ringVolume * 100) + '%'}>
+              <input type="range" min="0" max="1" step=".01" value={ringVolume} onChange={e => setRingVolume(Number(e.target.value))} />
+            </Label>
             <Label name="Meeting ringtone">
               <select value={ringtoneChoice} onChange={e => chooseRingtone(e.target.value)}>
                 {meetingRingtones.map(tone => <option key={tone.id} value={tone.id}>{tone.name}</option>)}
@@ -205,7 +214,7 @@ export default function Preferences({
             </Label>
             <Btn onClick={() => {
               preview.current?.();
-              preview.current = ringMeeting(900, ringtoneChoice);
+              preview.current = ringMeeting(4700, ringtoneChoice, ringVolume);
             }}>Preview ringtone</Btn>
           </div>
           <div className="form-grid">

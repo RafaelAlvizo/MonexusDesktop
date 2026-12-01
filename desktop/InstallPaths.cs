@@ -43,6 +43,28 @@ internal static class InstallPaths {
         return File.Exists(Profile + "-Recovery.active") ? Profile + "-Recovery" : Profile;
     }
 
+    internal static string QuitEvent(string name) { return @"Local\" + name + ".Quit." + User.Value; }
+    internal static bool SignalQuit(string name) {
+        System.Threading.EventWaitHandle signal;
+        if (System.Threading.EventWaitHandle.TryOpenExisting(QuitEvent(name), out signal)) using (signal) return signal.Set();
+        return false;
+    }
+    const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string InviteStartupName = "Monexus Meeting Invitations";
+    internal static bool InviteStartupEnabled() {
+        try {
+            using (var key = Registry.CurrentUser.OpenSubKey(StartupKey)) {
+                return key != null && key.GetValue(InviteStartupName) is string;
+            }
+        } catch (System.Security.SecurityException) {} catch (UnauthorizedAccessException) {} catch (IOException) {}
+        return false;
+    }
+    internal static void ConfigureInviteStartup(string executable) {
+        using (var key = Registry.CurrentUser.CreateSubKey(StartupKey)) {
+            if (executable == null) key.DeleteValue(InviteStartupName, false);
+            else key.SetValue(InviteStartupName, "\"" + executable + "\"");
+        }
+    }
     internal static void StartInstalledExecutable(string executable, string arguments) {
         using (Process.Start(new ProcessStartInfo(executable, arguments) {
             UseShellExecute = false,

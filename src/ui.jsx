@@ -226,6 +226,16 @@ export function useLoad(fn, deps) {
   }, [...deps, version]);
   return { ...state, refresh: () => bump((x) => x + 1) };
 }
+export function useViewRefresh(view, refresh) {
+  const current = useRef(refresh);
+  current.current = refresh;
+  useEffect(() => {
+    const event = 'monexus-refresh-' + view;
+    const reload = () => current.current();
+    window.addEventListener(event,reload);
+    return () => window.removeEventListener(event,reload);
+  }, [view]);
+}
 export function usePages(api, action, args) {
   const signature = JSON.stringify(args),
     [version, bump] = useState(0),

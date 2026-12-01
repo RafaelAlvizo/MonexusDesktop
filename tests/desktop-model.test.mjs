@@ -213,5 +213,17 @@ test('per-person exceptions take precedence over role and workspace delivery rul
   const policy = { defaults: { meeting_call: { banner: true } }, group: { meeting_call: { banner: false } } };
   assert.equal(deliveryFor('meeting_call', policy, defaultPrefs, 'Online').banner, false);
   policy.overrides = { meeting_call: { banner: true } };
-  assert.deepEqual(deliveryFor('meeting_call', policy, defaultPrefs, 'Online'), { inbox: false, banner: true, sound: false });
+  assert.deepEqual(deliveryFor('meeting_call', policy, defaultPrefs, 'Online'), { inbox: false, banner: true, sound: true });
+});
+
+test('a screened presentation sends its audio independently and releases every capture on stop', async () => {
+  const makeTrack = () => ({readyState:'live', stop() {this.readyState='ended';}});
+  const picture=makeTrack(), sound=makeTrack(), sent=[];
+  const picked={getVideoTracks:()=>[picture],getAudioTracks:()=>[sound],getTracks:()=>[picture,sound]};
+  const call=callVideo({devices:{},send:async()=>{},sendAudio:async t=>sent.push(t),changed:()=>{},failed:assert.fail});
+  await call.present(picked);
+  assert.equal(sent.at(-1),sound);
+  await call.stopScreen();
+  assert.equal(sent.at(-1),null); assert.equal(picture.readyState,'ended'); assert.equal(sound.readyState,'ended');
+  await call.stopScreen(); call.close();
 });

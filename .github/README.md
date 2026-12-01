@@ -1,12 +1,12 @@
 # Monexus Workspace for Windows
 
-[Download Monexus for Windows (x64)](https://github.com/RafaelAlvizo/MonexusDesktop/releases/latest/download/Monexus-Workspace-Setup-x64.exe). Open the downloaded file, choose your desktop shortcuts and select **Install**. On an existing installation the wizard offers **Update** or **Repair**. Select **Open Monexus** when setup finishes.
+[Download Monexus for Windows (x64)](https://github.com/RafaelAlvizo/MonexusDesktop/releases/latest/download/Monexus-Workspace-Setup-x64.exe). Open the downloaded file, choose your desktop shortcuts and select **Install**. A newer installer offers **Install newest version?** and reopens the updated app automatically. Running the same version offers **Repair**. Select **Open Monexus** after a first install or repair.
 
 Setup installs Microsoft Edge WebView2 if needed and checks the installed files against its package. Stay connected to the internet if setup needs to download WebView2. If a check fails, the wizard shows the step and Windows error code and offers **Retry** and **Open setup report**.
 
 Select **Open Monexus** to launch the workspace. If Windows repeatedly refuses to create the browser window with error `0x8007139F`, Monexus automatically tries another display scaling mode with your existing profile. It remembers a working mode. Setup and the first launch share a report with the Windows build, WebView2 version, profile location, attempted modes and results. If startup still fails, the error dialog can open the report directly.
 
-If Monexus is already running, save your work and choose **Quit Monexus Workspace** from its tray icon before installing. For future updates, use **Update** inside Monexus. The updater verifies the version and SHA-256 digest against the GitHub release before launching setup.
+Save your work, select **Update** inside Monexus, and confirm **Install newest version?**. Monexus verifies the release version and SHA-256 digest, closes the workspace and tray, installs the update, and reopens the new version.
 
 This repository contains the desktop client. Company records require a verified workspace account. A push to main runs the desktop model tests, builds on Windows and publishes the installer after the build succeeds.
 
