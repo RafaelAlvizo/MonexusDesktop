@@ -357,6 +357,37 @@ async function getWorkspace(user) {
         fail,
       );
     },
+    watchDashboard(layout,activity,fail) {
+      const profile=f.doc(db,'members',uid);
+      const a=f.onSnapshot(f.doc(profile,'private','dashboard'),s=>layout(s.data() || null),fail);
+      const b=f.onSnapshot(f.doc(profile,'private','dashboardActivity'),s=>activity(s.data()?.items || []),fail);
+      return () => {a(); b();};
+    },
+    watchTranscriptLines(run, update, fail) {
+      const lines=f.collection(db,'transcriptions',run,'lines');
+      return f.onSnapshot(f.query(lines,f.orderBy('at'),f.limitToLast(61)),snap =>
+        update(snap.docs.slice(-60).map(d => ({id:d.id,...d.data()})).filter(line => line.text),snap.size>60),fail);
+    },
+    async earlierTranscriptLines(run,before) {
+      const lines=f.collection(db,'transcriptions',run,'lines'), size=60;
+      const snap=await f.getDocs(f.query(lines,f.orderBy('at'),f.orderBy(f.documentId()),f.endBefore(before.at,before.id),f.limitToLast(size+1)));
+      const batch=snap.docs.slice(-size).map(doc=>({id:doc.id,...doc.data()}));
+      return {lines:batch.filter(line=>line.text),first:batch[0] && {at:batch[0].at,id:batch[0].id},more:snap.size>size};
+    },
+    watchTranscriptions(admin,update,fail) {
+      const files=f.collection(db,'transcriptions');
+      const queries=[f.where('recipients','array-contains',uid)];
+      if (admin) queries.push(f.where('audience','==','leaders'));
+      const batches=queries.map(() => []);
+      function publish() {
+        const all=new Map(batches.flat().map(run=>[run.id,run]));
+        update([...all.values()].sort((a,b)=>b.startedAt-a.startedAt));
+      }
+      const stops=queries.map((filter,i)=>f.onSnapshot(f.query(files,filter),snap=>{
+        batches[i]=snap.docs.map(d=>({id:d.id,...d.data()})); publish();
+      },error=>{batches[i]=[]; publish(); fail(error);}));
+      return () => stops.forEach(stop=>stop());
+    },
     watchRoom(id, cb, fail) {
       return f.onSnapshot(
         f.collection(db, 'meetings', id, 'peers'),

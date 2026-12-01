@@ -1,7 +1,7 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import React, { Activity, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Layers3, Presentation, Puzzle, SquarePen,
+  Layers3, LayoutDashboard, Presentation, Puzzle, SquarePen,
   PanelsTopLeft,
   MessagesSquare,
   Inbox,
@@ -48,6 +48,7 @@ import {
 import { ChatAlert } from './views/ChatAlert.jsx';
 import Board from './views/Board.jsx';
 import Directory from './views/Directory.jsx';
+const Dashboard=lazy(()=>import('./views/Dashboard.jsx'));
 const Admin = lazy(() => import('./views/Admin.jsx')),
   Plugins = lazy(() => import('./views/Plugins.jsx')),
   Channels = lazy(() => import('./views/Channels.jsx')),
@@ -61,7 +62,7 @@ const Admin = lazy(() => import('./views/Admin.jsx')),
   Vault = lazy(() => import('./views/Vault.jsx')),
   InboxPage = lazy(() => import('./views/Inbox.jsx'));
 const nav = [
-  ['boards', 'Boards', PanelsTopLeft],
+  ['dashboard', 'Dashboard', LayoutDashboard],
   ['channels', 'Channels', MessagesSquare],
   ['inbox', 'Inbox', Inbox],
   ['notes', 'Notes', NotebookPen],
@@ -76,6 +77,7 @@ const nav = [
   ['eod', 'EOD', CalendarCheck],
   ['plugins', 'Plugin library', Puzzle],
 ];
+const rememberedViews = new Set(['boards','directory','settings','admin','inbox','plugins','figma','canvas','notes','vault','docs','drive','links']);
 const windowViews = new Set(['notes', 'meetings', 'docs', 'drive', 'vault', 'channels']);
 const windowParams = new URLSearchParams(location.search);
 const detached = windowViews.has(windowParams.get('window')) && windowParams.get('window');
@@ -166,7 +168,8 @@ function SignIn({ onClose, connect }) {
   );
 }
 function App({ showRelease }) {
-  const [compose, setCompose] = useState(null), [sharedItem, setSharedItem] = useState(null);
+  const [compose, setCompose] = useState(null);
+  const [opened,setOpened]=useState([]), [targets,setTargets]=useState({}), [dashboardChannels,setDashboardChannels]=useState(null);
   const [profileId, setProfileId] = useState('');
   const [meetingRequest, requestMeeting] = useState(null);
   const [inMeeting, setInMeeting] = useState(false);
@@ -174,7 +177,7 @@ function App({ showRelease }) {
   const [api, setApi] = useState(null),
     [space, setSpace] = useState({ members: [], boards: [] }),
     [activeBoard, selectBoard] = useState(''),
-    [view, setView] = useState('boards'),
+    [view, setView] = useState(detached || 'dashboard'),
     [showAuth, authDialog] = useState(false),
     [prefs, setPrefs] = useState(defaultPrefs), [prefsAccount, setPrefsAccount] = useState(null),
     [notice, setNotice] = useState(''),
@@ -213,8 +216,9 @@ function App({ showRelease }) {
     setChannelId(detached ? windowParams.get('channel') || '' : '');
     setSpace({ members: [], boards: [] });
     selectBoard('');
-    const previous = localStorage.getItem('monexus.resource.' + next.uid);
-    setView(detached || (nav.some(([k]) => k === previous) ? previous : 'boards'));
+    setView(detached || 'dashboard');
+    setOpened(detached && rememberedViews.has(detached) ? [detached] : []);
+    setTargets({}); setDashboardChannels(null);
     requestMeeting(null);
     setPrefs(defaultPrefs); setPrefsAccount(null);
     setApi(next);
@@ -226,13 +230,13 @@ function App({ showRelease }) {
     if (!detached) localStorage.removeItem('monexus.live');
     setProfileId(''); setChatAlerts([]);
     navigation.current++;
-    setCompose(null); setSharedItem(null); setNotice('');
+    setCompose(null); setOpened([]); setTargets({}); setDashboardChannels(null); setNotice('');
     setChannelId('');
     setSpace({ members: [], boards: [] });
     setApi(null);
     setPrefs(defaultPrefs);
     selectBoard('');
-    setView('boards');
+    setView('dashboard');
   };
   useEffect(() => {
     mounted.current = true;
@@ -389,22 +393,35 @@ function App({ showRelease }) {
       }, tell) : undefined,
     [api],
   );
-  const go = (v) => {
+  function visit(kind,key) {
+    if (!api || detached || !key) return;
+    api.command('dashboard.visit',{kind,key}).catch(()=>{});
+  }
+  const go = (v, target) => {
       navigation.current++;
       setView(v);
       setInboxMessage(null);
-      setSharedItem(null);
-      if (api && !detached) localStorage.setItem('monexus.resource.' + api.uid, v);
-      if(v==='eod')setEodDate({day:''});
+      if (rememberedViews.has(v)) setOpened(past=>past.includes(v)?past:[...past,v]);
+      if (target) setTargets(past=>({...past,[v]:{item:target,sequence:(past[v]?.sequence || 0)+1}}));
+      if (v!==view && !['dashboard','boards','channels','settings','admin'].includes(v)) visit('resource',v);
       setRail(false);
       setJump(null);
     },
     choose = (k) => {
       selectBoard(k);
-      go('boards');
+      go('boards'); visit('board',k);
     };
+  function openDashboardItem(kind,key) {
+    if (kind==='resource') return go(key);
+    if (kind==='board') return choose(key);
+    if (kind==='contact') { go('channels'); setCompose({peer:key}); return; }
+    if (kind==='channel') { go('channels'); setChannelId(key); return; }
+    if (key==='message') { go('channels'); setCompose({}); visit('action','message'); }
+    else if (key==='call' || key==='schedule') { go('meetings'); requestMeeting({mode:key==='call'?'now':'schedule'}); }
+    else return go(key);
+  }
   const openNotice = (n) => {
-    if (['notes', 'canvas', 'drive', 'docs'].includes(n.resource)) { go(n.resource); setSharedItem(n.item); }
+    if (['notes', 'canvas', 'drive', 'docs'].includes(n.resource)) { go(n.resource,n.item); }
     else if (n.eodDay) {go('eod');setEodDate({day:n.eodDay});}
     else if (n.board) {
       go('boards');
@@ -447,7 +464,7 @@ function App({ showRelease }) {
   }, [api, me?.id]);
   const title =
     nav.find((n) => n[0] === view)?.[1] ||
-    (view === 'directory'
+    (view === 'directory' || view === 'boards'
       ? 'Boards'
       : view === 'admin'
         ? 'Administration'
@@ -511,12 +528,10 @@ function App({ showRelease }) {
               <button
                 className={
                   'nav-item ' +
-                  (view === k || (k === 'boards' && view === 'directory')
-                    ? 'selected'
-                    : '')
+                  (view === k ? 'selected' : '')
                 }
                 key={k}
-                onClick={() => go(k === 'boards' ? 'directory' : k)}
+                onClick={() => go(k)}
               >
                 <I />
                 {n}
@@ -531,7 +546,7 @@ function App({ showRelease }) {
         </div>
         <div className="nav-group projects">
           <div className="nav-label">
-            Project boards{' '}
+            <button className="board-directory-link" aria-label="Browse project boards" onClick={()=>go('directory')}>Project boards</button>{' '}
             {me && isAdmin(me) && (
               <button
                 aria-label="Create board"
@@ -637,7 +652,7 @@ function App({ showRelease }) {
                 Update
               </Btn>
             )}
-            <Btn icon={SquarePen} onClick={() => setCompose({})}>New message</Btn>
+            <Btn icon={SquarePen} onClick={() => {setCompose({});visit('action','message');}}>New message</Btn>
             <IconButton
               icon={Inbox}
               label="Notification inbox"
@@ -645,8 +660,14 @@ function App({ showRelease }) {
             />
           </div>}
         </div>
-        <Suspense fallback={<p className="page">Loading…</p>}>
-          {view === 'directory' ? (
+        {!detached && <Activity mode={view==='dashboard'?'visible':'hidden'}><Suspense fallback={<p className="page">Loading dashboard…</p>}>
+          <Dashboard key={api.uid} {...shared} boards={boards} channels={dashboardChannels} resources={nav} open={openDashboardItem}/>
+        </Suspense></Activity>}
+        {opened.map(place=>{
+          const target=targets[place], sharedItem=target?.item;
+          return <Activity key={api.uid+':'+place} mode={place===view?'visible':'hidden'}>
+          <Suspense key={target?.sequence || 0} fallback={<p className="page">Loading…</p>}>
+          {place === 'directory' ? (
             <Directory
               navigateOrder={navigateOrder}
               {...{ boards, me, choose }}
@@ -655,7 +676,7 @@ function App({ showRelease }) {
                 newBoardSet((v) => v + 1);
               }}
             />
-          ) : view === 'boards' ? (
+          ) : place === 'boards' ? (
             <Board
               key={api.uid + ':' + (board?.id || '')}
               {...shared}
@@ -666,7 +687,7 @@ function App({ showRelease }) {
               jump={jump}
               clearJump={() => setJump(null)}
             />
-          ) : view === 'settings' ? (
+          ) : place === 'settings' ? (
             <Preferences
               {...shared}
               signOut={async () => {
@@ -674,32 +695,32 @@ function App({ showRelease }) {
                 leave();
               }}
             />
-          ) : view === 'admin' && isAdmin(me) ? (
+          ) : place === 'admin' && isAdmin(me) ? (
             <Admin {...shared} navigate={go} />
-          ) : view === 'inbox' ? (
+          ) : place === 'inbox' ? (
             <InboxPage {...shared} open={openNotice} showRelease={showRelease} />
-          ) : view === 'plugins' ? (
+          ) : place === 'plugins' ? (
             <Plugins/>
-          ) : view === 'figma' ? (
+          ) : place === 'figma' ? (
             <FigmaResource {...shared} />
-          ) : view === 'canvas' ? (
+          ) : place === 'canvas' ? (
             <Canvas key={sharedItem} {...shared} initialId={sharedItem} />
-          ) : view === 'notes' ? (
+          ) : place === 'notes' ? (
             <Notes {...shared} key={sharedItem} initialNote={sharedItem || (detached && windowParams.get('note'))}
               initialScope={sharedItem ? 'shared' : detached && windowParams.get('scope')} popOut={detached ? null : popOut} />
-          ) : view === 'vault' ? (
+          ) : place === 'vault' ? (
             <Vault {...shared} />
-          ) : ['docs', 'drive', 'links'].includes(view) ? (
-            <Resources key={view + (sharedItem || '')} {...shared} area={view} sharedId={sharedItem} />
+          ) : ['docs', 'drive', 'links'].includes(place) ? (
+            <Resources key={place + (sharedItem || '')} {...shared} area={place} sharedId={sharedItem} />
           ) : null}
-        </Suspense>
+        </Suspense></Activity>;})}
         <Suspense fallback={null}>
           {(!detached || ['meetings', 'channels'].includes(detached)) && <Meetings
             key={api.uid}
             {...shared}
             prefs={prefs}
             hub={view === 'meetings'}
-            onAttendance={setInMeeting}
+            onAttendance={setInMeeting} onPlan={mode=>visit('action',mode==='now'?'call':'schedule')}
             visible={view === 'calendar' || view === 'meetings'}
             request={meetingRequest}
             reminders={!detached && prefsAccount === api.uid}
@@ -718,6 +739,7 @@ function App({ showRelease }) {
           {(!detached || detached === 'channels') && <Channels
             key={api.uid}
             {...shared}
+            onDirectory={setDashboardChannels} onVisit={visit}
             showing={view === 'channels'}
             meeting={(ch, mode) => requestMeeting({ ch, mode })}
             selected={channelId}

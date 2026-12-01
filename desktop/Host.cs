@@ -24,7 +24,8 @@ internal class WorkspaceWindow : Form {
     RegisteredWaitHandle showWait;
     EventWaitHandle quitEvent;
     RegisteredWaitHandle quitWait;
-    bool quitting, receiveWhenClosed, closingCalls, callsClosed;
+    bool quitting, closingCalls, callsClosed;
+    CloseChoice closeChoice;
     readonly bool receiver;
     readonly List<MessageAlert> messages = new List<MessageAlert>();
     Form invitePrompt;
@@ -33,9 +34,12 @@ internal class WorkspaceWindow : Form {
         @"^monexus-workspace:meeting/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,128})$");
     static bool IsReceiver { get { return Path.GetFileNameWithoutExtension(Application.ExecutablePath).Equals("Monexus.Invites", StringComparison.OrdinalIgnoreCase); } }
     static string ReceiverPath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Monexus.Invites.exe"); } }
-    static void LaunchInviteReceiver() {
-        if (File.Exists(ReceiverPath)) InstallPaths.StartInstalledExecutable(ReceiverPath, "/after:" + Process.GetCurrentProcess().Id);
+    void StopBackgroundInvites() {
+        InstallPaths.SignalQuit("Monexus.Invites");
+        if (String.Equals(Path.GetDirectoryName(AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)), InstallPaths.Root, StringComparison.OrdinalIgnoreCase))
+            try { InstallPaths.ConfigureInviteStartup(null); } catch (Exception error) { StartupReport().Failure(error); }
     }
+    void QuitCompletely() { quitting=true; StopBackgroundInvites(); Close(); }
     void OpenPendingMeeting(CoreWebView2Environment env) {
         using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(InstallPaths.UninstallKey, true)) {
             if (key == null || notificationAccount == "") return;
@@ -249,21 +253,32 @@ internal class WorkspaceWindow : Form {
     WorkspaceWindow(EventWaitHandle signal) : this(signal, false) {}
     WorkspaceWindow(EventWaitHandle signal, bool invitationsOnly) {
         receiver = invitationsOnly;
-        receiveWhenClosed = !receiver && signal != null && InstallPaths.InviteStartupEnabled();
         showEvent=signal;Text="Monexus Workspace " + BuildVersion.Value;MinimumSize=new Size(880,600);
         if (signal == null) { ShowInTaskbar = false; Opacity = 0; return; }
         var screen=Screen.PrimaryScreen.WorkingArea;Width=Math.Min(1440,screen.Width);Height=Math.Min(900,screen.Height);
         StartPosition=FormStartPosition.CenterScreen;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        var menu=new ContextMenuStrip();menu.Items.Add("Open Monexus Workspace",null,delegate { RestoreWorkspace(); });menu.Items.Add("Quit Monexus Workspace",null,delegate { quitting=true;Close(); });
+        var menu=new ContextMenuStrip();menu.Items.Add("Open Monexus Workspace",null,delegate { RestoreWorkspace(); });menu.Items.Add("Quit Monexus Workspace",null,delegate { QuitCompletely(); });
         tray.Text=Text;tray.Icon=Icon;tray.ContextMenuStrip=menu;tray.Visible=!receiver;
         if (receiver) { Opacity=0; ShowInTaskbar=false; }
         tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)RestoreWorkspace();};
         Shown+=StartWebView;
         quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, InstallPaths.QuitEvent(receiver ? "Monexus.Invites" : "Monexus"));
         quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, (o,t) => {
-            if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(() => { receiveWhenClosed = false; Close(); }));
+            if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(() => { quitting = true; if (closeChoice != null) closeChoice.DialogResult=DialogResult.Abort; else Close(); }));
         }, null, Timeout.Infinite, true);
         FormClosing += async (s,e) => {
+            if (!quitting && !receiver && e.CloseReason == CloseReason.UserClosing) {
+                if (closeChoice != null) { e.Cancel = true; return; }
+                DialogResult choice;
+                using (closeChoice = new CloseChoice()) choice = closeChoice.ShowDialog(this);
+                closeChoice = null;
+                if (!quitting && choice != DialogResult.No) {
+                    e.Cancel = true;
+                    if (choice == DialogResult.Yes) Hide();
+                    return;
+                }
+                if (!quitting) StopBackgroundInvites();
+            }
             quitting = true;
             if (callsClosed || activeCalls.Count == 0 || e.CloseReason != CloseReason.UserClosing) return;
             e.Cancel = true;
@@ -279,7 +294,7 @@ internal class WorkspaceWindow : Form {
                     content.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"workspace_shutdown\"}");
                 } catch (InvalidOperationException) { done.TrySetResult(true); }
             }
-            await Task.WhenAny(Task.WhenAll(completions), Task.Delay(8000));
+            await Task.WhenAny(Task.WhenAll(completions), Task.Delay(25000));
             callsClosed = true;
             if (!IsDisposed) Close();
         };
@@ -287,8 +302,6 @@ internal class WorkspaceWindow : Form {
             quitWait.Unregister(null); quitEvent.Dispose();
             foreach (var card in messages.ToArray()) card.Dispose();
             if (invitePrompt != null) invitePrompt.Dispose();
-            if (!receiver && receiveWhenClosed && e.CloseReason == CloseReason.UserClosing)
-                try { LaunchInviteReceiver(); } catch (Exception error) { StartupReport().Failure(error); }
         };
         FormClosed+=(s,e)=>{if(showWait!=null)showWait.Unregister(null);tray.Visible=false;tray.Dispose();};
     }
@@ -546,8 +559,8 @@ internal class WorkspaceWindow : Form {
                     string command=Convert.ToString(msg["command"]);
                     if(command=="open_window")OpenWorkspaceWindow(env,Convert.ToString(msg["url"]),Convert.ToString(msg["title"]));
                     if(command=="unread_badge")SetBadge(Convert.ToInt32(msg["count"]));
-                    if(command=="invite_receiver" && !receiver) {
-                        receiveWhenClosed = Convert.ToBoolean(msg["enabled"]) && File.Exists(ReceiverPath);
+                    if(command=="invite_receiver" && !receiver && !quitting) {
+                        bool receiveWhenClosed = Convert.ToBoolean(msg["enabled"]) && File.Exists(ReceiverPath);
                         if (String.Equals(Path.GetDirectoryName(AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)), InstallPaths.Root, StringComparison.OrdinalIgnoreCase))
                             InstallPaths.ConfigureInviteStartup(receiveWhenClosed ? ReceiverPath : null);
                     }
@@ -626,7 +639,7 @@ internal class WorkspaceWindow : Form {
                             core.PostWebMessageAsJson("{\"kind\":\"notification_delivery\",\"method\":\"in-app\",\"accepted\":true}");
                         }
                     }
-                    if(command=="quit"){quitting=true;Close();}
+                    if(command=="quit")QuitCompletely();
                 } catch(Exception){core.PostWebMessageAsString("Windows could not complete the desktop action.");}
             };
             stage = "load the workspace page";

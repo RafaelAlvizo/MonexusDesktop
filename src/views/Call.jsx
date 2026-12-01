@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CircleDot, Presentation, Mic, MicOff, MonitorUp, PhoneOff, Settings2, Users, Video, VideoOff, Volume2, X, ImagePlus, Blend, Ban, Check as Tick, ChevronUp } from 'lucide-react';
+import { LiveCaptions, TranscriptionSetup, useMeetingSpeech } from "./Transcriptions.jsx";
+import { Captions, CircleDot, Presentation, Mic, MicOff, MonitorUp, PhoneOff, Settings2, Users, Video, VideoOff, Volume2, X, ImagePlus, Blend, Ban, Check as Tick, ChevronUp } from 'lucide-react';
 import { Avatar, Btn, ErrorText, Check, Label, Modal, WindowPin, useJob } from '../ui.jsx';
 import { meetingEnded, meetingModerator } from '../../functions/core/model.mjs';
 import { meetingMix } from '../meetingMix.mjs';
@@ -130,6 +131,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   const [noise, setNoise] = useState(() => meetingSoundEnabled(me.id, 'noise'));
   const supportsNoise = !!navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression;
   const [selectedShare, selectShare] = useState('');
+  const [transcriptSetup,setTranscriptSetup]=useState(false), [speechTrack,setSpeechTrack]=useState(null);
   const [roster, setRoster] = useState(false), [menu, setMenu] = useState(null),
     [levels, setLevels] = useState({}), [sharePreview, setSharePreview] = useState(false),
     [requests, setRequests] = useState([]);
@@ -231,14 +233,14 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   }
   useEffect(() => () => { recorder.current?.stop().catch(() => {}); }, []);
   async function exit(message) {
-    try { await stopRecording(false); }
+    try { await Promise.all([stopRecording(false),drainSpeech()]); }
     catch (error) { message = error.message; }
     closeRoom(message);
   }
   async function leave() {
     if (leaving.current) return;
     leaving.current = true;
-    try { await stopRecording(false); await command('leave'); await exit(); }
+    try { await Promise.all([stopRecording(false),drainSpeech()]); await command('leave'); await exit(); }
     catch (e) { leaving.current = false; throw e; }
   }
   useEffect(() => {
@@ -251,7 +253,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       if (e.data?.kind === 'close_call') setConfirmClose(me.id === m.host ? 'end' : 'leave');
       if (e.data?.kind === 'workspace_shutdown') {
         leaving.current = true;
-        stopRecording(false).catch(() => {}).finally(() => { release?.(); nativeAction('close_window'); });
+        Promise.all([stopRecording(false),drainSpeech()]).catch(() => {}).finally(() => { release?.(); nativeAction('close_window'); });
       }
     };
     const beforeUnload = e => { if (!leaving.current) { e.preventDefault(); e.returnValue = ''; } };
@@ -268,6 +270,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   }, [session]);
   const admitted = (self?.status || entry.status) === 'admitted';
   const attending = admitted && !meetingEnded(m, now);
+  const transcription=attending ? m.transcription : null;
   useEffect(() => {
     nativeAction('meeting_shortcuts', {enabled:attending && ready});
     return () => nativeAction('meeting_shortcuts', {enabled:false});
@@ -302,6 +305,8 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     ),
     host = me.id === m.host,
     moderator = meetingModerator(m, me);
+  const drainSpeech=useMeetingSpeech({api,room:m.id,session,uid:me.id,run:transcription,context,
+    track:mic ? speechTrack : null,remote,active,report:message=>fail('Transcription: '+message)});
   const peerName = (id) =>
     members.find((x) => x.id === id)?.name || 'Team member';
   const sourceFor = x => x.uid === me.id ? visual.source : x.sharing ? 'screen' : x.camera ? 'camera' : '';
@@ -448,6 +453,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       mix.microphone(track, suppressNoise);
       voice.current?.getTracks().forEach(t => t.stop());
       voice.current = stream;
+      setSpeechTrack(track);
     } finally {
       if (voice.current !== stream) stream.getTracks().forEach(t => t.stop());
     }
@@ -699,6 +705,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
         {!settings && <ErrorText error={error || job.error} />}
         </div>
       </main>
+      {transcription && <LiveCaptions key={transcription.id} api={api} run={transcription}/>}
       <footer className="call-controls">
         {admitted && <>
           <div className="device-tools">
@@ -716,6 +723,9 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
             <Tool icon={Presentation} label="Share a whiteboard" disabled={!ready || job.busy} onClick={()=>chooseBoard(true)}>Whiteboard</Tool>
             <Tool icon={CircleDot} tone={recording?'recording-indicator':''} label={recording?'Stop audio recording':'Record meeting audio'} aria-pressed={recording}
               disabled={!ready || job.busy} onClick={()=>job.run(toggleRecording)}>{recording?'Stop recording':'Record'}</Tool>
+            {moderator && <Tool icon={Captions} label={transcription ? 'Stop transcription' : 'Transcription'} aria-pressed={!!transcription}
+              disabled={job.busy} onClick={()=>transcription ? job.run(()=>api.command('transcript.stop',{room:m.id,session,run:transcription.id})) : setTranscriptSetup(true)}>
+              {transcription ? 'Stop transcript' : 'Transcription'}</Tool>}
             <Tool icon={Users} label="Participants" aria-expanded={roster} onClick={() => setRoster(v => !v)}>Participants</Tool>
             <Tool icon={Settings2} label="Call settings" aria-expanded={!!settings} onClick={e => settings ? closeSettings() : openSettings(e)}>Settings</Tool>
           </div>
@@ -723,6 +733,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
         <Tool icon={PhoneOff} tone="exit-tool" label={host ? 'End for everyone' : 'Leave meeting'} disabled={job.busy}
           onClick={() => setConfirmClose(host ? 'end' : 'leave')}>{host ? 'End' : 'Leave'}</Tool>
       </footer>
+      {transcriptSetup && moderator && !transcription && <TranscriptionSetup {...{api,m,session,members}} close={()=>setTranscriptSetup(false)}/>}
       {roster && <Participants {...{m,me,members,active,moderator}} close={() => setRoster(false)}
         invite={target => command('invite',{target})} actions={openActions}/>}
       {menu && active.some(x => x.uid === menu.target && x.session === menu.session) && <ParticipantMenu

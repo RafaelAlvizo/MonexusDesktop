@@ -2,28 +2,16 @@
 Use a ## heading followed by one or more single-line bullets. The desktop build supplies the installed
 version from MONEXUS_RELEASE_VERSION (or package.json locally). This file also supplies GitHub release notes. -->
 
-## Windows updates
-- Select Update and confirm “Install newest version?” to install the verified release and reopen Monexus automatically.
-- Close the main window or choose Quit from the tray to exit the workspace and remove its tray icon.
+## Meeting transcriptions
+- Open Transcription in a call to choose the spoken language and file recipients. The host, a co-host, or a workspace admin can start and stop transcription.
+- Follow speaker-labeled captions during the call or choose View transcript to read earlier remarks. Stop transcription or end the meeting to share a timestamped, spaced text file under Meetings → Transcriptions.
+- Share the file with everyone invited, the host and co-hosts plus workspace admins, or selected people.
 
-## Meetings
-- Choose No time limit when starting or scheduling a meeting. Open Meetings to see live calls and join after declining an invitation.
-- Answer incoming calls from the Windows invitation card, including while the workspace is closed. Adjust the ringtone, its volume, and closed-workspace invitations in Settings.
-- Open Participants beside Settings to see who is present and invite another teammate. Hosts can assign co-hosts for the current meeting.
-- Right-click a participant to set their playback volume for future calls. Hosts, co-hosts, and workspace admins can mute, request microphone or camera access, turn off video, stop a screen share, or remove a participant.
-- Use Alt+A for the microphone and Alt+S for screen sharing. Preview the selected screen and choose whether to share its sound.
-- Turn on noise cancellation in Call settings to filter microphone noise locally. Shared computer sound has a separate audio path.
+## Personal dashboard
+- Open Dashboard at the top of Workspace to start a meeting, send a message, revisit recent work, and find frequent contacts and channels.
+- Use Edit dashboard to show, hide or reorder sections and shortcuts and pin contacts and channels. Your dashboard preferences follow your account.
+- Open Project boards to browse the board directory or choose a board from the sidebar.
 
-## Messages and tickets
-- Read and reply from message alerts. Direct messages show the sender’s name, and channel alerts show the sender and channel. Set notification sounds in Settings.
-- Member-created tickets generate notifications. Board and workspace administrators can create and edit tickets quietly.
-
-## End-of-day reports
-- Set the reminder time and time zone in EOD → Reminders. Sending today’s report early completes the reminder for that reporting day.
-
-## Drive
-- Browse folders and image previews in Drive’s grid view, or switch to the details list. Select Refresh beside Open in new window to reload the current location.
-
-## Whiteboards
-- See other editors’ cursors and select the people count to see everyone on the board. Open Share to choose who can edit.
-- Drag across the canvas with Select to enclose several items, then move or delete them together. Press Ctrl+Z to undo your last board edit.
+## Keeping your place
+- Switch between resources and return to your open Figma project, note, whiteboard, or Drive folder during the same signed-in session.
+- Close the main window and choose Run in background to keep calls and messages available in the tray, or Close completely to exit. Cancel returns to the workspace.

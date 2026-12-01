@@ -322,18 +322,18 @@ export default function Vault({ api, me, members, tell, contributions }) {
     [add, setAdd] = useState(''),
     [path, setPath] = useState([]),
     [access, editAccess] = useState(null),
-    [reveal, show] = useState(null),
+    [reveal, show] = useState(null), [imageUrl,setImageUrl]=useState(''),
     [search, find] = useState(''),
     [moving, setMoving] = useState(null),
     page = usePages(api, 'vault.list', { folder: path.at(-1)?.id || '' }),
     job = useJob();
   useViewRefresh('vault',page.refresh);
-  React.useEffect(
-    () => () => {
-      if (reveal?.url) URL.revokeObjectURL(reveal.url);
-    },
-    [reveal],
-  );
+  React.useEffect(()=>{
+    if (!reveal?.image) return;
+    const url=URL.createObjectURL(reveal.image);
+    setImageUrl(url);
+    return ()=>URL.revokeObjectURL(url);
+  },[reveal]);
   const owner = me.role === 'owner';
   const finish = () => {
     setAdd('');
@@ -355,7 +355,7 @@ export default function Vault({ api, me, members, tell, contributions }) {
         const blob = await api.vaultRead(i.id);
         show({
           name: i.name,
-          url: URL.createObjectURL(blob.slice(0, blob.size, i.mime)),
+          image: blob.slice(0, blob.size, i.mime),
         });
         return;
       }
@@ -468,8 +468,8 @@ export default function Vault({ api, me, members, tell, contributions }) {
             <p className="muted">
               Close this window when you finish using the value.
             </p>
-            {reveal.url ? (
-              <img className="vault-image" src={reveal.url} alt={reveal.name} />
+            {reveal.image ? (
+              <img className="vault-image" src={imageUrl || undefined} alt={reveal.name} />
             ) : (
               <pre className="secret">{reveal.value}</pre>
             )}

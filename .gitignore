@@ -28,6 +28,8 @@
 !/functions/core/model.mjs
 !/tools/
 !/tools/build-windows.ps1
+!/tools/prepare-speech.mjs
+!/tools/speech-assets.json
 !/tests/
 !/tests/desktop-model.test.mjs
 !/tests/windows-startup.ps1

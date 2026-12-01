@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { transcriptFile } from '../src/transcriptFile.mjs';
 import { attachmentType } from '../src/attachmentTypes.mjs';
 import { boundsOf, resizeFromCorner } from '../src/whiteboardGeometry.mjs';
 import { callVideo } from '../src/callVideo.mjs';
@@ -226,4 +227,16 @@ test('a screened presentation sends its audio independently and releases every c
   await call.stopScreen();
   assert.equal(sent.at(-1),null); assert.equal(picture.readyState,'ended'); assert.equal(sound.readyState,'ended');
   await call.stopScreen(); call.close();
+});
+
+test('transcription downloads preserve names, punctuation, chronology and spaced paragraphs', () => {
+  const startedAt=Date.UTC(2026,11,1,14), info={title:'Planning / Design',startedAt,endedAt:startedAt+90000};
+  const file=transcriptFile(info,[
+    {id:'b',at:startedAt+65000,name:'Inés',text:'¡Sí, gracias!'},
+    {id:'a',at:startedAt+5400,name:'Rowan',text:' First item. '},
+  ]);
+  assert.match(file.name,/^2026-12-01 .+ - Transcription\.txt$/);
+  assert.doesNotMatch(file.name,/[<>:"/\\|?*]/);
+  assert.ok(file.body.endsWith('[00:00:05] Rowan\r\nFirst item.\r\n\r\n[00:01:05] Inés\r\n¡Sí, gracias!\r\n'));
+  assert.match(transcriptFile(info,[]).body,/No speech was transcribed/);
 });

@@ -1934,3 +1934,26 @@ button.activity-row:hover { background: var(--hover); }
 .chat-alert form { display:flex; margin-top:12px; padding:3px; border:1px solid var(--line); border-radius:8px; }
 .chat-alert form input { flex:1; min-width:0; background:transparent; border:0; }
 .chat-alert form button { border:0; color:var(--accent); background:transparent; }
+
+.projects .nav-label .board-directory-link {font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;width:auto;background:transparent;padding:0;text-align:left;}
+.dashboard-page {width:100%;max-width:1240px;margin:0 auto;flex:1;}
+.dashboard-heading {display:flex;align-items:center;justify-content:space-between;gap:16px;margin:4px 0 26px;}
+.dashboard-heading h1 {margin:0;font-size:clamp(28px,3vw,39px);letter-spacing:-.045em;}
+.dashboard-heading p {margin:6px 0 0;color:var(--dim);}
+.dashboard-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start;}
+.dashboard-card {min-width:0;border:1px solid var(--line);background:var(--paper);border-radius:16px;padding:19px 20px;}
+.dashboard-card h2 {display:flex;align-items:center;gap:9px;font-size:16px;margin:0 0 14px;}
+.dashboard-card h2 svg,.dashboard-row>svg:first-child {color:var(--accent);}
+.dashboard-card>p,.dashboard-card small {color:var(--dim);font-size:13px;}
+.dashboard-card:only-child {grid-column:1/-1;}
+.dashboard-card .dashboard-actions {display:flex;gap:9px;flex-wrap:wrap;}
+.dashboard-actions>button {border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:11px;display:flex;align-items:center;gap:9px;padding:9px 14px 9px 9px;font:inherit;font-size:14px;font-weight:600;}
+.dashboard-actions>button>span {display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:var(--hover);color:var(--accent);}
+.dashboard-row {display:flex;align-items:center;gap:12px;width:100%;min-height:43px;text-align:left;border:0;border-radius:7px;background:transparent;color:var(--ink);padding:7px 8px;font:inherit;}
+.dashboard-row strong {font-size:14px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dashboard-row:hover,.dashboard-actions>button:hover {background:var(--hover);}
+.dashboard-edit-items {max-height:45vh;overflow:auto;}
+.dashboard-edit-items>div {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;}
+.dashboard-edit-items button {border:0;background:transparent;color:var(--ink);cursor:pointer;}
+.dashboard-edit-items button:disabled {opacity:.25;}
+@media(max-width:720px){.dashboard-grid{grid-template-columns:1fr}.dashboard-heading{align-items:flex-start;}.dashboard-card{padding:14px;}}

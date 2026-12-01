@@ -519,6 +519,9 @@ export function aclAllows(acl, user) {
 }
 export const meetingEnded = (room, now) => room.ended || (room.end != null && now >= room.end);
 export const meetingModerator = (room, user) => room.host === user.id || isAdmin(user) || (room.cohosts || []).includes(user.id);
+export const dashboardSections = ['actions','recent','contacts','channels'];
+export const dashboardActions = ['message','call','schedule','notes','drive','directory','figma','canvas','eod','calendar'];
+export const dashboardDefaults = {sections:dashboardSections, actions:dashboardActions.slice(0,5), contacts:[], channels:[]};
 export const defaultPrefs = {
   presence: 'Online',
   theme: 'system',

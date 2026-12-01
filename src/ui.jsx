@@ -206,15 +206,18 @@ export function useJob() {
 }
 export function useLoad(fn, deps) {
   const [state, set] = useState({ data: null, error: '', loading: true }),
-    [version, bump] = useState(0);
+    [version, bump] = useState(0), completed = useRef(null);
   useEffect(() => {
+    const inputs = [...deps,version];
+    if (completed.current?.length === inputs.length && inputs.every((value,i) => Object.is(value, completed.current[i]))) return;
     let live = true;
+    completed.current = null;
     set({ data: null, error: '', loading: true });
     Promise.resolve()
       .then(fn)
       .then(
         (data) => {
-          if (live) set({ data, error: '', loading: false });
+          if (live) { completed.current = inputs; set({ data, error: '', loading: false }); }
         },
         (e) => {
           if (live) set({ data: null, error: humanError(e), loading: false });
@@ -245,18 +248,20 @@ export function usePages(api, action, args) {
       loading: true,
       error: '',
     }),
-    seq = useRef(0);
+    seq = useRef(0), completed = useRef(null);
   async function load(cursor, token) {
     set((s) => ({ ...s, loading: true, error: '' }));
     try {
       const page = await api.command(action, { ...args, cursor });
-      if (seq.current === token)
+      if (seq.current === token) {
+        completed.current = {api,action,signature,version};
         set((s) => ({
           items: cursor ? [...s.items, ...page.items] : page.items,
           next: page.next,
           loading: false,
           error: '',
         }));
+      }
     } catch (e) {
       if (seq.current === token)
         set((s) => ({ ...s, loading: false, error: humanError(e) }));
@@ -264,8 +269,14 @@ export function usePages(api, action, args) {
   }
   useEffect(() => {
     const token = ++seq.current;
-    set({ items: [], next: null, loading: true, error: '' });
-    load(null, token);
+    const prior = completed.current;
+    if (prior && prior.api === api && prior.action === action && prior.signature === signature && prior.version === version) {
+      set(s => s.loading ? {...s,loading:false} : s);
+    } else {
+      completed.current = null;
+      set({ items: [], next: null, loading: true, error: '' });
+      load(null, token);
+    }
     return () => {
       seq.current++;
     };

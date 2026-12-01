@@ -1042,10 +1042,10 @@ export default function Channels({
   onSelect,
   onProfile,
   popOut,
-  initialPeer, compose, closeCompose,
+  initialPeer, compose, closeCompose, onDirectory, onVisit,
   tell,
 }) {
-  const [list, setList] = useState([]),
+  const [list, setList] = useState([]), [directoryReady,setDirectoryReady]=useState(false),
     [listError, listFailed] = useState(''),
     [generation, refresh] = useState(0),
     [edit, setEdit] = useState(null),
@@ -1063,10 +1063,10 @@ export default function Channels({
         const result = await api.command('channel.list');
         if (live && sequence === request) {
           setList(result);
-          listFailed('');
+          setDirectoryReady(true); listFailed('');
         }
       } catch (e) {
-        if (live && sequence === request) listFailed(e.message);
+        if (live && sequence === request) {setDirectoryReady(true); listFailed(e.message);}
       }
     };
     reload();
@@ -1088,6 +1088,11 @@ export default function Channels({
   const ch = peerId
     ? { ...raw, name: members.find((m) => m.id === peerId)?.name || 'Teammate' }
     : raw;
+  useEffect(()=>{if (directoryReady) onDirectory?.(list);},[list,directoryReady,onDirectory]);
+  const visitRef=useRef(onVisit); visitRef.current=onVisit;
+  useEffect(()=>{
+    if (showing && !compose && ch && !ch.id.startsWith('pending_')) visitRef.current?.(peerId?'contact':'channel',peerId || ch.id);
+  },[showing,!!compose,ch?.id,peerId]);
   const matches = (name) =>
     name.toLowerCase().includes(query.trim().toLowerCase());
   const people = members.filter(

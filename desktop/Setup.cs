@@ -89,7 +89,7 @@ internal static class Setup {
                     if (!String.Equals(Path.GetDirectoryName(directory), Root, StringComparison.OrdinalIgnoreCase) ||
                         !Path.GetFileName(directory).StartsWith("app-", StringComparison.OrdinalIgnoreCase)) continue;
                     bool signaled = InstallPaths.SignalQuit(name);
-                    if (!signaled || !process.WaitForExit(11000)) {
+                    if (!signaled || !process.WaitForExit(28000)) {
                         process.CloseMainWindow();
                         if (!process.WaitForExit(2000)) process.Kill();
                     }

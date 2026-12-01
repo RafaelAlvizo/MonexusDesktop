@@ -198,7 +198,7 @@ export default function Preferences({
             Play notification sounds
           </Check>
           {desktop && <Check checked={p.closedInvites !== false} onChange={e => patch({closedInvites:e.target.checked})}>
-            Receive meeting invitations when the workspace is closed
+            Receive meeting invitations at Windows sign-in
           </Check>}
           <Check checked={ringtone} onChange={e => setRingtone(e.target.checked)}>
             Ring for incoming calls and meeting starts on this device

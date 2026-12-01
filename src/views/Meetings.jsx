@@ -22,6 +22,7 @@ import {
 import { newId, deliveryFor, meetingEnded } from '../../functions/core/model.mjs';
 import { desktop, nativeAction, reserveCallWindow } from '../native.mjs';
 import Call from './Call.jsx';
+import { TranscriptArchive } from './Transcriptions.jsx';
 import { getMeetingRingtone, ringtoneVolume, meetingSoundEnabled, ringMeeting } from '../meetingAudio.mjs';
 
 const minute = 60000,
@@ -328,7 +329,7 @@ export default function Meetings({
   request,
   reminders = true, receiver = false,
   callRoom = '',
-  onAttendance,
+  onAttendance, onPlan,
 }) {
   const [rooms, setRooms] = useState([]),
     [now, setNow] = useState(Date.now()),
@@ -344,7 +345,9 @@ export default function Meetings({
   const [roomListReady, setRoomListReady] = useState(false);
   const [refreshVersion, bump] = useState(0);
   useViewRefresh("meetings", () => bump(n => n + 1));
-  const attempted = useRef('');
+  const attempted = useRef(''), reportPlan=useRef(onPlan);
+  reportPlan.current=onPlan;
+  useEffect(()=>{if(plan) reportPlan.current?.(plan.mode);},[plan]);
   useEffect(() => {
     if (request) setPlan(request);
   }, [request]);
@@ -428,7 +431,7 @@ export default function Meetings({
     const previousSession = sessionStorage.getItem(sessionKey);
     const session = crypto.randomUUID();
     try {
-      const result = await api.command('meeting.join', { id: m.id, session, previousSession });
+      const result = await api.command('meeting.join', { id: m.id, session, previousSession, speechClient:true });
       sessionStorage.setItem(sessionKey, session);
       localStorage.setItem(inviteKey(m), '1');
       setInvite(null);
@@ -471,6 +474,7 @@ export default function Meetings({
       desktop.removeEventListener('message', receive); nativeAction('dismiss_invite', { room:incoming.id });
     };
   }, [incoming?.id, caller?.name, incomingMode.banner, !!policy, call]);
+  const archive = hub && listing === 'Transcriptions';
   const history = hub && listing === 'History';
   const upcoming = rooms.filter(x => !meetingEnded(x, now) && !x.removed?.includes(me.id));
   const agenda = history ? rooms.filter(x => meetingEnded(x, now)).reverse() :
@@ -518,7 +522,8 @@ export default function Meetings({
               </Btn>
             </div>
           </div>
-          {hub && <Tabs values={['Upcoming', 'History']} value={listing} onChange={setListing} />}
+          {hub && <Tabs values={['Upcoming', 'History','Transcriptions']} value={listing} onChange={setListing} />}
+          {archive ? <TranscriptArchive {...{api,me,now}}/> : <>
           {!history && current.length > 0 && (
             <div className="live-meetings">
               <b className="live-heading"><Video size={19}/> Live now</b>
@@ -579,7 +584,7 @@ export default function Meetings({
                 </div>
               )}
             </section>
-          </div>
+          </div></>}
         </div>
       )}
       {(error || job.error) && (visible || invite) && (
