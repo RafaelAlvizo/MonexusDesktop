@@ -1,6 +1,6 @@
 .call-overlay {
   --call-text: #f3f4f5; --call-muted: #b4b9c1; --call-border: #32353c; --call-green: #9de7be;
-  color-scheme: dark; position: fixed; inset: 0; z-index: 1500; isolation: isolate;
+  color-scheme: inherit; position: fixed; inset: 0; z-index: 1500; isolation: isolate;
   display: grid; grid-template-rows: 48px minmax(0,1fr) auto; background: #101214; color: var(--call-text);
 }
 .call-overlay button:focus-visible,.call-overlay select:focus-visible,.call-overlay input:focus-visible {
@@ -175,3 +175,29 @@ body:has(.call-overlay) .quick-actions{z-index:1600;}
   .call-controls .meeting-tools {position:static;transform:none;gap:2px;flex-basis:auto;}
   .call-controls {flex-wrap:wrap;justify-content:center;}
 }
+
+.call-overlay {
+  --call-text:var(--ink);--call-muted:var(--dim);--call-border:var(--line);
+  --call-green:light-dark(#126252,#96e3cf);color:var(--call-text);background:var(--bg);
+}
+.call-header,.call-controls,.call-settings {background:var(--paper);border-color:var(--line);color:var(--ink);}
+.call-main,.meeting-stage {background:light-dark(#e8efed,#101820);}
+.call-tile,.call-tiles[data-count="1"] .call-tile {background:radial-gradient(ellipse at 48% 40%,light-dark(#d6e4df,#2d424a),light-dark(#c5d4d0,#1b2934) 75%);}
+.call-tool,.device-chevron,.call-settings .label,.call-settings .check,.call-settings .label > span:first-child,.background-choices legend {color:var(--ink);}
+.call-tool:hover,.device-chevron:hover,.call-tool[aria-pressed=true],.call-settings select,.call-settings input:not([type=checkbox]) {background:var(--hover);border-color:var(--line);color:var(--ink);}
+.call-settings .check input {accent-color:var(--accent);}
+.call-tool[aria-expanded=true],.call-tool[aria-pressed=true] {background:var(--tint);color:var(--accent);}
+.call-tool.exit-tool {color:white;background:#af3240;}
+.device-chevron svg {width:15px;height:15px;stroke-width:2;color:var(--ink);}
+.speaking .tile-name svg {color:#97e3c3;}
+.call-tool.device-off svg,.meeting-info .recording-indicator,.recording-indicator svg {color:light-dark(#a32e3e,#ff9ca1);}
+.call-controls .device-tools,.call-controls .meeting-tools {min-width:0;}
+.call-settings h3,.call-settings h4 {color:var(--ink);}
+.participant-menu {color:var(--ink);background:var(--paper);border-color:var(--line);}
+.participant-menu > button:hover {background:var(--hover);}
+.share-sources span,.share-sources button {color:var(--dim);}
+.share-sources button,.share-sources button[aria-pressed=true] {background:var(--paper);}
+.live-caption-bar {color:var(--ink);background:var(--paper);border-color:var(--line);}
+.caption-heading > span,.caption-heading button,.share-audio-status {color:var(--call-green);}
+.meeting-admission {color:var(--ink);background:var(--paper);}
+.call-overlay .modal {background:var(--paper);color:var(--ink);}

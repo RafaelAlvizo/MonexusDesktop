@@ -286,7 +286,7 @@ export function LiveCaptions({ api, run }) {
   );
 }
 
-async function downloadTranscript(api, run, signal) {
+async function readTranscript(api, run, signal,update) {
   // A speaker may still be finishing their last utterance when a moderator stops.
   // Only re-read pages that contained unfinished captions.
   const pages = [];
@@ -297,22 +297,46 @@ async function downloadTranscript(api, run, signal) {
     pages.push({ cursor, page });
     cursor = page.next;
   } while (cursor);
+  const snapshot=()=>{
+    const info=pages[0].page,lines=mergeCaptions([],pages.flatMap(p=>p.page.lines));
+    return {info,lines,pending:pages.some(p=>p.page.pending)};
+  };
+  if(update && !signal.aborted)update(snapshot());
   while (pages.some((p) => p.page.pending)) {
     await new Promise((resolve) => setTimeout(resolve, 1900));
     if (signal.aborted) return;
     for (const part of pages)
       if (part.page.pending)
         part.page = await api.command('transcript.file', { run: run.id, cursor: part.cursor });
+    if(update && !signal.aborted)update(snapshot());
   }
   if (signal.aborted) return;
-  const file = transcriptFile(
-    pages[0].page,
-    pages.flatMap((p) => p.page.lines),
-  );
-  saveBlob(new Blob(['\uFEFF', file.body], { type: 'text/plain;charset=utf-8' }), file.name);
+  return snapshot();
+}
+function downloadFile({info,lines}) {
+  const file=transcriptFile(info,lines);
+  saveBlob(new Blob(['\uFEFF',file.body],{type:'text/plain;charset=utf-8'}),file.name);
+}
+function ArchivedTranscript({api,run,close}) {
+  const [transcript,setTranscript]=useState(null),[error,fail]=useState(''),[attempt,retry]=useState(0);
+  useEffect(()=>{
+    const controller=new AbortController();
+    fail('');
+    readTranscript(api,run,controller.signal,setTranscript).catch(e=>{if(!controller.signal.aborted)fail(e.message);});
+    return ()=>controller.abort();
+  },[api,run.id,attempt]);
+  return <Modal wide className="archive-reader" title={run.title} subtitle="Meeting transcript" onClose={close}>
+    <div className="form-body scroll archive-lines"><ErrorText error={error}/>
+      {error && <Btn onClick={()=>retry(n=>n+1)}>Retry</Btn>}
+      {!transcript && !error && <p role="status">Opening transcript…</p>}
+      {transcript && <>{transcript.lines.map(line=><article key={line.id}>
+        <header><strong>{line.name}</strong><time dateTime={new Date(line.at).toISOString()}>{new Date(line.at).toLocaleTimeString()}</time></header>
+        <p>{line.text}</p></article>)}
+        {transcript.pending ? <p role="status">Finishing the last captions…</p> : !transcript.lines.length && <p>No speech was transcribed.</p>}</>}
+    </div><footer><Btn icon={Download} disabled={!transcript || transcript.pending} onClick={()=>downloadFile(transcript)}>Download .txt</Btn></footer></Modal>;
 }
 export function TranscriptArchive({ api, me, now }) {
-  const [runs, update] = useState(null),
+  const [runs, update] = useState(null),[reading,open]=useState(null),
     [error, fail] = useState(''),
     [saving, setSaving] = useState(''),
     job = useJob();
@@ -324,7 +348,8 @@ export function TranscriptArchive({ api, me, now }) {
     download.current = controller;
     setSaving(run.id);
     try {
-      await downloadTranscript(api, run, controller.signal);
+      const transcript=await readTranscript(api,run,controller.signal);
+      if(transcript && !controller.signal.aborted)downloadFile(transcript);
     } finally {
       if (!controller.signal.aborted) setSaving('');
     }
@@ -340,16 +365,14 @@ export function TranscriptArchive({ api, me, now }) {
       <ErrorText error={error || job.error} />
       {files.map((run) => (
         <article className="agenda-item" key={run.id}>
-          <FileText size={18} />
-          <div>
-            <h3>{run.title}</h3>
-            <small>{new Date(run.startedAt).toLocaleString()} · Text file</small>
-          </div>
+          <button type="button" className="transcript-open" onClick={()=>open(run)} aria-label={'Open transcript: '+run.title}><FileText size={18}/><span>
+            <strong>{run.title}</strong><small>{new Date(run.startedAt).toLocaleString()} · View transcript</small></span></button>
           <Btn icon={Download} disabled={job.busy} onClick={() => job.run(() => save(run))}>
             {saving === run.id ? 'Preparing file…' : 'Download .txt'}
           </Btn>
         </article>
       ))}
+      {reading && <ArchivedTranscript api={api} run={reading} close={()=>open(null)}/>}
       {!files.length && (
         <div className="resource-empty">
           <Captions />

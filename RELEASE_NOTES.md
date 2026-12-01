@@ -2,16 +2,18 @@
 Use a ## heading followed by one or more single-line bullets. The desktop build supplies the installed
 version from MONEXUS_RELEASE_VERSION (or package.json locally). This file also supplies GitHub release notes. -->
 
-## Meeting transcriptions
-- Open Transcription in a call to choose the spoken language and file recipients. The host, a co-host, or a workspace admin can start and stop transcription.
-- Follow speaker-labeled captions during the call or choose View transcript to read earlier remarks. Stop transcription or end the meeting to share a timestamped, spaced text file under Meetings → Transcriptions.
-- Share the file with everyone invited, the host and co-hosts plus workspace admins, or selected people.
+## File previews
+- Click an image, PDF, video, audio file or document in Drive or Documentation to open it inside Monexus. Use the bottom toolbar to share the file or download a copy.
+- Zoom into images, including HEIC and TIFF photos, turn PDF pages, read text and Office documents, or open files inside ZIP archives. Other binary files have a paged contents view.
+- Open attachments in conversations, tickets and Sensitive data using the same file viewer. Web links still open in your browser.
 
-## Personal dashboard
-- Open Dashboard at the top of Workspace to start a meeting, send a message, revisit recent work, and find frequent contacts and channels.
-- Use Edit dashboard to show, hide or reorder sections and shortcuts and pin contacts and channels. Your dashboard preferences follow your account.
-- Open Project boards to browse the board directory or choose a board from the sidebar.
+## Notes
+- Paste a screenshot directly into a note. Click the image and adjust Image width to resize it. Screenshots stay with the note when you share it.
 
-## Keeping your place
-- Switch between resources and return to your open Figma project, note, whiteboard, or Drive folder during the same signed-in session.
-- Close the main window and choose Run in background to keep calls and messages available in the tray, or Close completely to exit. Cancel returns to the workspace.
+## Meetings
+- Click Record to capture meeting audio. Click Stop recording to choose where to save the WebM file. If the meeting closes or you cancel saving, open Meetings → Unsaved recordings on the same device to play or save it.
+- When you share your screen with sound, call playback is muted on your device to prevent echo. Your usual listening volume returns when sound sharing ends.
+- Open Meetings → Transcriptions and click a meeting title to read the transcript with speakers and timestamps. Download .txt is also available.
+
+## Appearance
+- Light, dark and system themes now apply to meeting controls, captions, file viewers and form fields. Sidebar search stays readable in both modes.

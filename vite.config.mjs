@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd()),
@@ -8,6 +8,15 @@ export default defineConfig(({ mode, command }) => {
     (emulator
       ? ' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*'
       : '');
+  const assets=new URL('./public/pdf/',import.meta.url);
+  mkdirSync(assets,{recursive:true});
+  for(const dir of ['cmaps','standard_fonts','iccs','wasm']){
+    cpSync(new URL('./node_modules/pdfjs-dist/'+dir+'/',import.meta.url),new URL(dir+'/',assets),{recursive:true});
+  }
+  // Ship native decoder license notices alongside the bundled decoders.
+  for(const [source,name] of [['libheif-js/libheif-wasm/LICENSE','HEIF-LICENSE.txt'],['utif2/LICENSE','TIFF-LICENSE.txt']]){
+    cpSync(new URL('./node_modules/'+source,import.meta.url),new URL(name,assets));
+  }
   return {
     worker: {format:'es'},
     optimizeDeps: { entries:['index.html'] },

@@ -1,6 +1,8 @@
 :root {
   font-family: 'Inter Variable', Inter, 'Segoe UI', sans-serif;
   color-scheme: light;
+  --muted:var(--dim);
+  --surface:var(--paper);
   --ink: #202b28;
   --dim: #63716b;
   --line: #dbe2dd;
@@ -1957,3 +1959,48 @@ button.activity-row:hover { background: var(--hover); }
 .dashboard-edit-items button {border:0;background:transparent;color:var(--ink);cursor:pointer;}
 .dashboard-edit-items button:disabled {opacity:.25;}
 @media(max-width:720px){.dashboard-grid{grid-template-columns:1fr}.dashboard-heading{align-items:flex-start;}.dashboard-card{padding:14px;}}
+
+/* Keep sidebar controls readable independently of the workspace's light surfaces. */
+.sidebar .conversation-list input:not([type='checkbox']):not([type='color']) {
+  background:rgba(255,255,255,.09);color:#f2f8f5;border-color:rgba(255,255,255,.32);color-scheme:dark;
+}
+.sidebar .conversation-list input::placeholder {color:#c6d8d1;opacity:1;}
+.modal,.quick-actions,.form-body select {color:var(--ink);}
+input::placeholder,textarea::placeholder {color:var(--dim);opacity:1;}
+.modal.file-viewer {width:min(1040px,96vw);height:min(790px,90dvh);max-height:94dvh;}
+.file-viewer > header {padding:13px 20px;}
+.viewer-stage {min-height:0;flex:1;overflow:auto;position:relative;overscroll-behavior:contain;padding:16px;background:var(--lane);color:var(--ink);}
+.viewer-stage:is(.viewer-image,.viewer-video,.viewer-audio,.viewer-loading) {display:grid;align-items:safe center;justify-items:safe center;}
+.viewer-stage img.viewer-image,.viewer-stage video {display:block;max-width:100%;max-height:100%;object-fit:contain;min-height:0;}
+.viewer-stage img.viewer-image.zoomed {max-width:none;max-height:none;justify-self:start;}
+.viewer-stage audio {width:min(540px,100%);}
+.viewer-pdf canvas {display:block;max-width:100%;height:auto;margin:0 auto;background:white;box-shadow:0 2px 12px #16231b24;}
+.viewer-stage pre,.archive-lines p {white-space:pre-wrap;overflow-wrap:anywhere;margin:0;line-height:1.65;}
+.viewer-text,.viewer-office,.archive-lines,.viewer-archive {background:var(--paper);}
+.modal .viewer-toolbar {min-height:54px;padding:9px 15px;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-start;background:var(--paper);}
+.viewer-actions {margin-inline-start:auto;display:flex;gap:8px;}
+.viewer-zoom,.viewer-navigation .reader-pages,.recording-shelf h2,.file-archive h3 {display:flex;align-items:center;gap:6px;}
+.viewer-navigation:empty {display:none;}
+.viewer-zoom button,.file-archive button,.attachment-preview figcaption button {border:0;background:transparent;color:var(--accent);font:inherit;cursor:pointer;}
+.viewer-zoom button {padding:7px;border-radius:6px;display:grid;place-items:center;}
+.viewer-zoom button:hover,.file-archive button:hover,.transcript-open:hover {background:var(--hover);}
+.file-archive button,.transcript-open {display:flex;align-items:center;text-align:left;gap:12px;width:100%;padding:10px 6px;}
+.file-archive button span {flex:1;overflow-wrap:anywhere;}
+.file-archive small,.file-bytes small,.archive-lines time,.recording-shelf small {color:var(--dim);}
+.file-bytes pre {white-space:pre;overflow:auto;font-family:monospace;font-size:12px;margin:.8em 0;}
+.preview-error {padding:10px;color:var(--ink);}
+.transcript-open {border:0;background:transparent;color:var(--ink);min-width:0;flex:1;cursor:pointer;border-radius:8px;}
+.transcript-open strong,.transcript-open small,.recording-shelf small {display:block;}
+.transcript-open svg {flex:none;color:var(--accent);}
+.archive-lines {min-height:8rem;max-height:65dvh;}
+.archive-lines article+article {margin-top:16px;}
+.archive-lines article header {display:flex;align-items:baseline;gap:9px;margin-bottom:3px;}
+.archive-lines time {font-size:12px;}
+.recording-shelf {margin:12px 0;}.recording-shelf .agenda-item>div {flex:1;}
+.rich-note img[data-note-image] {max-width:100%;height:auto;vertical-align:middle;cursor:pointer;border-radius:5px;}
+.note-image-tools,.note-image-tools label {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.note-image-tools {background:var(--hover);color:var(--ink);border-radius:7px;padding:7px 9px;margin-top:6px;}
+.note-image-tools input[type=range] {padding:0;width:clamp(80px,16vw,180px);accent-color:var(--accent);}
+.note-image-tools output {font-variant-numeric:tabular-nums;}
+
+.pdf-unlock {max-width:360px;margin:24px auto;}.pdf-unlock label {display:grid;gap:6px;}

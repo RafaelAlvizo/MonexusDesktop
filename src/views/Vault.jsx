@@ -1,3 +1,4 @@
+import FileViewer from './FileViewer.jsx';
 import { mayContribute } from '../../functions/core/model.mjs';
 import FileBrowser from './FileBrowser.jsx';
 import {
@@ -9,7 +10,7 @@ import {
 } from './Sharing.jsx';
 import { Folder, Settings2 } from 'lucide-react';
 import React, { useState } from 'react';
-import { Plus, KeyRound, ShieldCheck, Lock, Eye, Download } from 'lucide-react';
+import { Plus, KeyRound, ShieldCheck, Lock, Eye } from 'lucide-react';
 import { newId } from '../../functions/core/model.mjs';
 import {
   Btn,
@@ -23,7 +24,6 @@ import {
   useJob,
   useLoad,
   usePages, useViewRefresh,
-  saveFile,
 } from '../ui.jsx';
 function Register({ api, saved, onClose }) {
   const [v, set] = useState({
@@ -322,18 +322,12 @@ export default function Vault({ api, me, members, tell, contributions }) {
     [add, setAdd] = useState(''),
     [path, setPath] = useState([]),
     [access, editAccess] = useState(null),
-    [reveal, show] = useState(null), [imageUrl,setImageUrl]=useState(''),
+    [reveal, show] = useState(null),
     [search, find] = useState(''),
     [moving, setMoving] = useState(null),
     page = usePages(api, 'vault.list', { folder: path.at(-1)?.id || '' }),
     job = useJob();
   useViewRefresh('vault',page.refresh);
-  React.useEffect(()=>{
-    if (!reveal?.image) return;
-    const url=URL.createObjectURL(reveal.image);
-    setImageUrl(url);
-    return ()=>URL.revokeObjectURL(url);
-  },[reveal]);
   const owner = me.role === 'owner';
   const finish = () => {
     setAdd('');
@@ -348,26 +342,8 @@ export default function Vault({ api, me, members, tell, contributions }) {
         find('');
         return;
       }
-      if (
-        i.kind === 'upload' &&
-        /^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(i.mime)
-      ) {
-        const blob = await api.vaultRead(i.id);
-        show({
-          name: i.name,
-          image: blob.slice(0, blob.size, i.mime),
-        });
-        return;
-      }
-      if (['document', 'upload'].includes(i.kind)) {
-        await saveFile(
-          {
-            fileResponse: api.vaultResponse,
-            fileBlob: api.vaultRead,
-          },
-          i.id,
-          i.name,
-        );
+      if (['document','upload'].includes(i.kind)) {
+        show({file:i});
       } else {
         const b = await api.vaultRead(i.id);
         show({ name: i.name, value: await b.text() });
@@ -462,17 +438,14 @@ export default function Vault({ api, me, members, tell, contributions }) {
           }}
         />
       )}
-      {reveal && (
+      {reveal?.file && <FileViewer api={{fileResponse:api.vaultResponse,fileBlob:api.vaultRead}} read={api.vaultRead} file={reveal.file} close={()=>show(null)}/>}
+      {reveal && !reveal.file && (
         <Modal wide title={reveal.name} onClose={() => show(null)}>
           <div className="form-body">
             <p className="muted">
               Close this window when you finish using the value.
             </p>
-            {reveal.image ? (
-              <img className="vault-image" src={imageUrl || undefined} alt={reveal.name} />
-            ) : (
-              <pre className="secret">{reveal.value}</pre>
-            )}
+            <pre className="secret">{reveal.value}</pre>
           </div>
         </Modal>
       )}

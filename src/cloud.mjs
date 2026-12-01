@@ -125,6 +125,7 @@ async function getWorkspace(user) {
       offset = 0;
     if (current.status !== 206) return current;
     const total = Number(current.headers.get('Content-Range')?.split('/')[1]);
+    const mime = current.headers.get('Content-Type') || 'application/octet-stream';
     if (!Number.isSafeInteger(total) || total <= 0)
       throw Error('Invalid file size.');
     return new Response(
@@ -143,6 +144,7 @@ async function getWorkspace(user) {
       {
         headers: {
           'Content-Length': String(total),
+          'Content-Type': mime,
           'Cache-Control': 'no-store',
         },
       },
@@ -663,9 +665,8 @@ async function getWorkspace(user) {
         release().catch(() => {});
       };
     },
-    async upload(scope, file, onProgress, onTask) {
-      const key = 'f_' + crypto.randomUUID(),
-        mime = file.type || 'application/octet-stream';
+    async upload(scope, file, onProgress, onTask, key = 'f_' + crypto.randomUUID()) {
+      const mime = file.type || 'application/octet-stream';
       const path = await command('file.start', {
         id: key,
         scope,
@@ -673,6 +674,7 @@ async function getWorkspace(user) {
         size: file.size,
         mime,
       });
+      if(path?.ready)return key;
       const task = s.uploadBytesResumable(s.ref(store, path), file, {
         contentType: mime,
       });

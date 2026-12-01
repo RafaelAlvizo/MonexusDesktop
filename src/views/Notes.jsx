@@ -58,15 +58,13 @@ function notebook(api) {
     }
     notify();
   }
-  async function flush(r) {
+  function flush(r,force=false) {
     clearTimeout(r.timer);
     const emptyDraft = !r.note.rev && !r.note.title.trim() && !r.note.body.trim();
-    if (r.writing || !r.dirty || emptyDraft)
-      return;
-    r.writing = true;
+    if (r.writing)return r.writing;
+    if(!r.dirty || (emptyDraft && !force))return;
     r.error = '';
-    notify();
-    try {
+    r.writing=Promise.resolve().then(async()=>{
       while (r.dirty) {
         const sent = r.note;
         const saved = await api.command('notes.save', {
@@ -78,13 +76,10 @@ function notebook(api) {
           r.dirty = false;
         } else r.note = { ...r.note, rev: saved.rev };
       }
-    } catch (e) {
-      r.error = e.message;
-    } finally {
-      r.writing = false;
-      notify();
-    }
+    }).catch(e=>{r.error=e.message;}).finally(()=>{r.writing=false;notify();});
+    notify();return r.writing;
   }
+  const pictures=new Map();
   const book = {
     subscribe(fn) {
       listeners.add(fn);
@@ -109,7 +104,25 @@ function notebook(api) {
       const r = records.get(id);
       if (r) return flush(r);
     },
-    recover(id) {
+    uploadPicture(noteId,key,file) {
+      const record=records.get(noteId);
+      if(!record)return Promise.reject(Error('This note has closed.'));
+      const item=pictures.get(key) || {file};
+      pictures.set(key,item);
+      if(item.task)return item.task;
+      item.task=(async()=>{
+        if(!record.note.rev)await flush(record,true);
+        if(!record.note.rev)throw Error(record.error || 'Save the note before attaching the screenshot.');
+        if(item.attempted) {
+          try {await api.command('file.finish',{id:key});return;} catch {}
+        }
+        item.attempted=true;
+        await api.upload({kind:'note',container:record.note.owner,item:noteId},item.file,undefined,undefined,key);
+      })().then(()=>{pictures.delete(key);}).finally(()=>{item.task=null;window.dispatchEvent(new CustomEvent('monexus-note-picture',{detail:key}));});
+      return item.task;
+    },
+    picture:key=>pictures.get(key),
+    async recover(id) {
       const r = records.get(id);
       const copy = {
         ...r.note,
@@ -118,9 +131,21 @@ function notebook(api) {
         shared: [],
         rev: 0,
       };
-      records.delete(id);
+      const images=new Map();
+      for(const match of (copy.rich || '').matchAll(/data-note-image="(f_[a-f0-9-]{36})"/gi)){
+        const oldKey=match[1];
+        if(images.has(oldKey))continue;
+        const blob=pictures.get(oldKey)?.file || await api.fileBlob(oldKey);
+        const mime=blob.type.startsWith('image/')?blob.type:'image/png';
+        const key='f_'+crypto.randomUUID(),file=new File([blob],'Screenshot.'+mime.split('/')[1],{type:mime});
+        images.set(oldKey,{key,file});
+        copy.rich=copy.rich.replaceAll('data-note-image="'+oldKey+'"','data-note-image="'+key+'"');
+      }
       book.add(copy);
-      book.flush(copy.id);
+      await flush(records.get(copy.id),true);
+      if(!records.get(copy.id)?.note.rev) throw Error(records.get(copy.id)?.error || 'Could not save the copy.');
+      await Promise.all([...images.values()].map(({key,file})=>book.uploadPicture(copy.id,key,file)));
+      records.delete(id);notify();
       return copy.id;
     },
     async remove(id) {
@@ -561,7 +586,7 @@ export default function Notes({ api, me, members, contributions, initialNote, in
                 />
                 <NoteBody
                   key={note.id}
-                  note={note}
+                  note={note} api={api} book={book}
                   change={(patch) => book.change(note.id, patch)}
                 />
                 {record.error && (
@@ -569,10 +594,7 @@ export default function Notes({ api, me, members, contributions, initialNote, in
                     <ErrorText error={record.error} />
                     <Btn onClick={() => book.flush(note.id)}>Retry</Btn>
                     <Btn
-                      onClick={() => {
-                        select(book.recover(note.id));
-                        book.reload().catch((e) => setError(e.message));
-                      }}
+                      onClick={() => job.run(async()=>{select(await book.recover(note.id));await book.reload();})} disabled={job.busy}
                     >
                       Keep as a new note
                     </Btn>
@@ -582,7 +604,7 @@ export default function Notes({ api, me, members, contributions, initialNote, in
             ) : (
               <article className="note-paper">
                 <h2>{note.title}</h2>
-                <NoteBody key={note.id} note={note} />
+                <NoteBody key={note.id} note={note} api={api} book={book}/>
               </article>
             )}
           </>

@@ -3,6 +3,7 @@ import {
   ArrowUp,
   ChevronRight,
   Ellipsis,
+  Download,
   File,
   FileText,
   Folder, LayoutGrid, List,
@@ -60,6 +61,7 @@ export default function FileBrowser({
   page,
   uid,
   open,
+  download,
   permissions,
   canManage = () => false,
   edit,
@@ -300,10 +302,11 @@ export default function FileBrowser({
           }}
         >
           {action(
-            menu.item.kind === 'file' && menu.item.ready ? 'Download' : 'Open',
+            menu.item.kind === 'file' && menu.item.ready ? 'Preview file' : 'Open',
             File,
             open,
           )}
+          {download && menu.item.kind==='file' && menu.item.ready && action('Download',Download,download)}
           {permissions &&
             canManage(menu.item) &&
             action('Permissions', ShieldCheck, permissions)}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { transcriptFile } from '../src/transcriptFile.mjs';
-import { attachmentType } from '../src/attachmentTypes.mjs';
+import { attachmentType, identifyPreview } from '../src/attachmentTypes.mjs';
 import { boundsOf, resizeFromCorner } from '../src/whiteboardGeometry.mjs';
 import { callVideo } from '../src/callVideo.mjs';
 import {
@@ -123,7 +123,7 @@ test('older uploads with generic MIME types still select the correct preview', (
     ['contract.PDF', 'pdf'],
     ['plan.docx', 'office'],
     ['notes.txt', 'text'],
-    ['archive.zip', 'other'],
+    ['archive.zip', 'archive'],
   ];
   for (const [name, kind] of cases)
     assert.equal(attachmentType({ name, mime: 'application/octet-stream' }).kind, kind);
@@ -239,4 +239,16 @@ test('transcription downloads preserve names, punctuation, chronology and spaced
   assert.doesNotMatch(file.name,/[<>:"/\\|?*]/);
   assert.ok(file.body.endsWith('[00:00:05] Rowan\r\nFirst item.\r\n\r\n[00:01:05] Inés\r\n¡Sí, gracias!\r\n'));
   assert.match(transcriptFile(info,[]).body,/No speech was transcribed/);
+});
+
+test('unnamed files can be inspected using their signatures and text encoding', async () => {
+  for (const [input, kind] of [
+    [new Uint8Array([137, 80, 78, 71, 0]), 'image'],
+    ['%PDF-1.7', 'pdf'],
+    ['RIFF0000WAVEfmt ', 'audio'],
+    [new Uint8Array([80, 75, 3, 4, 0]), 'archive'],
+    [new Uint8Array([255, 254, 97, 0]), 'text'],
+    ['Unicode meeting notes こんにちは', 'text'],
+    [new Uint8Array([0, 1, 2, 129]), 'other'],
+  ]) assert.equal((await identifyPreview({}, new Blob([input]))).kind, kind);
 });

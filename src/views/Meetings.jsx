@@ -22,6 +22,7 @@ import {
 import { newId, deliveryFor, meetingEnded } from '../../functions/core/model.mjs';
 import { desktop, nativeAction, reserveCallWindow } from '../native.mjs';
 import Call from './Call.jsx';
+import Recordings from './Recordings.jsx';
 import { TranscriptArchive } from './Transcriptions.jsx';
 import { getMeetingRingtone, ringtoneVolume, meetingSoundEnabled, ringMeeting } from '../meetingAudio.mjs';
 
@@ -342,6 +343,7 @@ export default function Meetings({
   const offset = useRef(0),
     job = useJob(),
     joining = useRef(false);
+  const [recordSlot,setRecordSlot]=useState(null);
   const [roomListReady, setRoomListReady] = useState(false);
   const [refreshVersion, bump] = useState(0);
   useViewRefresh("meetings", () => bump(n => n + 1));
@@ -503,6 +505,7 @@ export default function Meetings({
         {error && target && <Btn disabled={job.busy} onClick={() => job.run(() => join(target))}>Retry</Btn>}
         <Btn onClick={closeCall}>Close window</Btn>
       </section>}
+      {!receiver && !callRoom && <Recordings uid={me.id} slot={recordSlot} offerPrompts={!new URLSearchParams(location.search).has('window')}/>}
       {visible && !callRoom && (
         <div className="page calendar-view">
           <div className="page-head">
@@ -522,6 +525,7 @@ export default function Meetings({
               </Btn>
             </div>
           </div>
+          {hub && <div ref={setRecordSlot}/>}
           {hub && <Tabs values={['Upcoming', 'History','Transcriptions']} value={listing} onChange={setListing} />}
           {archive ? <TranscriptArchive {...{api,me,now}}/> : <>
           {!history && current.length > 0 && (

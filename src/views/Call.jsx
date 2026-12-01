@@ -11,7 +11,7 @@ import { voiceRoom } from '../voice.mjs';
 import { callVideo } from '../callVideo.mjs';
 import { CanvasEditor } from './Canvas.jsx';
 import PresentWhiteboard from './PresentWhiteboard.jsx';
-import { prepareAudioRecording } from '../callRecording.mjs';
+import { prepareAudioRecording, offerRecording, recordingDestination, saveRecording } from '../callRecording.mjs';
 import { prepareBackground, processCamera } from '../cameraEffects.mjs';
 import '../call.css';
 import { meetingSoundEnabled, setMeetingSound } from '../meetingAudio.mjs';
@@ -29,8 +29,7 @@ function Media({ stream }) {
   return <video ref={ref} muted autoPlay playsInline />;
 }
 
-function RoomAudio({ remote, volume, levels, uid }) {
-  const players = useRef(new Map());
+function RoomAudio({ remote, volume, levels, uid, players, sharedAudio }) {
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
     const current = players.current;
@@ -49,6 +48,7 @@ function RoomAudio({ remote, volume, levels, uid }) {
     }
     function play() {
       const attempts = [...current].map(([id, audio]) => {
+        audio.muted = !!sharedAudio.current;
         audio.volume = volume * (levels[id] ?? peerVolume(uid, id));
         return audio.paused ? audio.play() : Promise.resolve();
       });
@@ -59,7 +59,7 @@ function RoomAudio({ remote, volume, levels, uid }) {
     play();
     document.addEventListener('click', play);
     return () => { live = false; document.removeEventListener('click', play); };
-  }, [remote, volume, levels, uid]);
+  }, [remote, volume, levels, uid, players, sharedAudio]);
   useEffect(() => () => {
     players.current.forEach(audio => { audio.pause(); audio.srcObject = null; });
     players.current.clear();
@@ -177,7 +177,19 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     command = (action, data = {}) =>
       api.command('meeting.' + action, { id: m.id, session, ...data });
   const self = rows.find((x) => x.uid === me.id && x.session === session);
-  const recorder = useRef(null);
+  const recorder=useRef(null), finalizing=useRef(Promise.resolve());
+  const players=useRef(new Map()), sharedAudio=useRef(null), [soundShared,setSoundShared]=useState(false);
+  function routePresentationAudio(track) {
+    const prior=sharedAudio.current;
+    if(prior)prior.track.removeEventListener('ended',prior.ended);
+    const live=track && track.readyState==='live';
+    const ended=()=>{if(sharedAudio.current?.track===track)routePresentationAudio(null);};
+    sharedAudio.current=live?{track,ended}:null;
+    if(live)track.addEventListener('ended',ended);
+    for(const player of players.current.values())player.muted=!!live;
+    mixer.current?.presentation(live?track:null);
+    setSoundShared(!!live);
+  }
   const leaving = useRef(false);
   const [recording, setRecording] = useState(false);
   const [boardPicker, chooseBoard] = useState(false);
@@ -186,25 +198,30 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   latestTracks.current = [mixer.current?.track, ...Object.values(remote).flatMap(stream => stream?.getAudioTracks() || [])].filter(Boolean);
   useEffect(() => { recorder.current?.sync(latestTracks.current); });
 
-  async function stopRecording(announce = true) {
-    const current = recorder.current;
-    if (!current) return;
-    try {
-      await current.stop();
-    } finally {
-      if (recorder.current === current) {
-        recorder.current = null;
-        setRecording(false);
-        if (announce) await command('recording', { active: false });
-      }
+  async function stopRecording(announce=true,prompt=false) {
+    const current=recorder.current;
+    if(!current)return finalizing.current;
+    const finished=current.stop();
+    const destination=prompt?recordingDestination(current.name):null;
+    recorder.current=null;setRecording(false);
+    const status=announce?command('recording',{active:false}).catch(e=>fail(e.message)):Promise.resolve();
+    finalizing.current=finished.then(record=>{
+      if(record && !prompt)offerRecording(record,true);
+      return record;
+    });
+    const record=await finalizing.current;
+    if(record && destination){
+      try {await saveRecording(record,destination);}
+      finally {offerRecording(record);}
     }
+    await status;
   }
 
   async function toggleRecording() {
-    if (recorder.current) return stopRecording();
+    if (recorder.current) return stopRecording(true,true);
     let local;
     try {
-      local = await prepareAudioRecording(m.title, error => {
+      local = await prepareAudioRecording(m.title, me.id, error => {
         fail(error.message);
         stopRecording().catch(err => fail(err.message));
       });
@@ -231,7 +248,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       if (error.name !== 'AbortError') throw error;
     }
   }
-  useEffect(() => () => { recorder.current?.stop().catch(() => {}); }, []);
+  useEffect(() => () => {recorder.current?.stop().then(record=>offerRecording(record,true)).catch(()=>{});}, []);
   async function exit(message) {
     try { await Promise.all([stopRecording(false),drainSpeech()]); }
     catch (error) { message = error.message; }
@@ -240,7 +257,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   async function leave() {
     if (leaving.current) return;
     leaving.current = true;
-    try { await Promise.all([stopRecording(false),drainSpeech()]); await command('leave'); await exit(); }
+    try { await Promise.all([stopRecording(false,true),drainSpeech()]); await command('leave'); await exit(); }
     catch (e) { leaving.current = false; throw e; }
   }
   useEffect(() => {
@@ -315,7 +332,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   const sharedBoard=active.some(x=>x.uid===m.whiteboard?.by && x.session===m.whiteboard?.session) ? m.whiteboard : null;
   const boardOnStage=sharedBoard && (!presenter || stage==='board');
   useEffect(()=>{if(m.whiteboard)setStage('board');},[m.whiteboard?.id,m.whiteboard?.session]);
-  const recordingNames=active.filter(x=>x.recording).map(x=>peerName(x.uid));
+  const recordingNames=active.filter(x=>x.uid===me.id ? recording : x.recording).map(x=>peerName(x.uid));
   function pulse() {
     const next = () => alive.current && !leaving.current ? command('pulse', { ...facts.current }) : undefined;
     pulses.current = pulses.current.catch(() => {}).then(next);
@@ -384,7 +401,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
           send: track => engine.video(track),
           sendAudio: async track => {
             if (track) await ensureMixer();
-            mixer.current?.presentation(track);
+            routePresentationAudio(track);
           },
           changed: next => {
             if (!live) return;
@@ -403,6 +420,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     return () => {
       live = false;
       video.current?.close();
+      routePresentationAudio(null);
       video.current = null;
       engine?.close();
       setReady(false);
@@ -519,7 +537,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   async function finish() {
     if (confirmClose === 'leave') return leave();
     leaving.current = true;
-    try { await stopRecording(false); await command('end'); await exit(); }
+    try { const saving=stopRecording(false,true); await command('end'); await saving; await exit(); }
     catch (e) { leaving.current = false; throw e; }
   }
   useEffect(() => {
@@ -552,7 +570,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     >
       <header className="call-header">
         <div className="meeting-identity"><span className="meeting-mark" aria-hidden="true">M</span><h2>{m.title}</h2></div>
-        <div className="meeting-info">{recordingNames.length>0 && <span className="recording-indicator" role="status" title={recordingNames.join(', ')}>Recording · {recordingNames.join(', ')}</span>}<span aria-label={active.length + ' in call'}><Users size={15}/>{active.length}</span><WindowPin /></div>
+        <div className="meeting-info">{soundShared && <span className="share-audio-status" role="status">Call playback muted while sharing sound</span>}{recordingNames.length>0 && <span className="recording-indicator" role="status" title={recordingNames.join(', ')}>Recording · {recordingNames.join(', ')}</span>}<span aria-label={active.length + ' in call'}><Users size={15}/>{active.length}</span><WindowPin /></div>
       </header>
       <main className={'call-main' + (settings ? ' with-settings' : '')}>
         {settings && admitted && <section className="call-settings" aria-label="Call settings" ref={panel} tabIndex={-1}
@@ -661,7 +679,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
                 <Media stream={presenter.uid === me.id ? visual.stream : remote[presenter.uid]} />
               </div>
             </section>}
-            <RoomAudio remote={remote} volume={volume} levels={levels} uid={me.id}/>
+            <RoomAudio {...{players,sharedAudio}} remote={remote} volume={volume} levels={levels} uid={me.id}/>
           </>
         )}
         {moderator && rows.some(x => x.status === 'waiting' && x.seen > now - 90000) && (

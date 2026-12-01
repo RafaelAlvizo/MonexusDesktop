@@ -10,7 +10,7 @@ export default function SharePreview({ present, close }) {
   useEffect(() => { if (player.current) player.current.srcObject = stream; }, [stream]);
   async function choose(withSound) {
     let next;
-    try { next = await navigator.mediaDevices.getDisplayMedia({ video:true, audio:withSound, systemAudio:withSound ? 'include' : 'exclude' }); }
+    try { next = await navigator.mediaDevices.getDisplayMedia({ video:true, audio:withSound?{restrictOwnAudio:true}:false, systemAudio:withSound ? 'include' : 'exclude' }); }
     catch (e) { if (e.name === 'NotAllowedError' || e.name === 'AbortError') return; throw e; }
     if (!live.current) { release(next); return; }
     release(owned.current); owned.current = next; setStream(next);
@@ -28,7 +28,7 @@ export default function SharePreview({ present, close }) {
         if (enabled && stream && !stream.getAudioTracks().length) job.run(() => choose(true));
         else setSound(enabled);
       }}>Share sound</Check>
-      <small>For sound, choose a source that offers audio and enable it in the Windows picker.</small>
+      <small>Choose a source with audio in the picker. While you share sound, Monexus mutes call playback on your device to prevent echo.</small>
       <ErrorText error={job.error}/>
     </div>
     <footer><Btn disabled={job.busy} onClick={close}>Cancel</Btn>

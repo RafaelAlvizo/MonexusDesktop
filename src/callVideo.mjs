@@ -61,6 +61,7 @@ export function callVideo({ devices, send, sendAudio = async () => {}, changed, 
     const restore = restoreCamera;
     restoreCamera = false;
     release(current);
+    await sendAudio(null);
     if (restore && !stopped()) {
       try { await replace(await capture(deviceId), 'camera'); return; }
       catch (error) { await replace(null, ''); throw error; }

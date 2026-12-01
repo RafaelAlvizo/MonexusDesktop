@@ -1,10 +1,9 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import FileViewer from './FileViewer.jsx';
 import { Download, FileText } from 'lucide-react';
-import { Btn, Modal, ErrorText, saveFile, useJob } from '../ui.jsx';
+import { Btn, ErrorText, saveFile, useJob } from '../ui.jsx';
 import { attachmentType } from '../attachmentTypes.mjs';
 
-const DocumentContents = lazy(() => import('./DocumentContents.jsx'));
 export default function AttachmentPreview({ api, file }) {
   const type = attachmentType(file);
   const media = ['image', 'audio', 'video'].includes(type.kind);
@@ -22,7 +21,7 @@ export default function AttachmentPreview({ api, file }) {
     observer.observe(ref.current);
     return () => observer.disconnect();
   }, [media]);
-  const load = media ? visible && (!large || requested) : open && type.kind !== 'other';
+  const load = media && visible && (!large || requested);
   useEffect(() => {
     if (!load) return;
     const abort = new AbortController();
@@ -30,10 +29,11 @@ export default function AttachmentPreview({ api, file }) {
     setBlob(null); setUrl(''); setError('');
     api.fileBlob(file.id, abort.signal).then(data => {
       if (abort.signal.aborted) return;
+      setBlob(data);
       if (media) {
         objectUrl = URL.createObjectURL(data.slice(0, data.size, type.mime));
         setUrl(objectUrl);
-      } else setBlob(data);
+      }
     }).catch(e => { if (!abort.signal.aborted) setError(e.message); });
     return () => { abort.abort(); setBlob(null); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [api, file.id, load, type.mime, media, attempt]);
@@ -49,20 +49,11 @@ export default function AttachmentPreview({ api, file }) {
         <audio controls preload="metadata" src={url} aria-label={file.name} onError={() => setError('This audio format cannot be played in this browser.')}/>)}
       {large && !requested ? <Btn onClick={() => request(true)}>Load {type.kind} preview</Btn> :
         !url && !error && <small role="status">Loading media…</small>}
-      <figcaption>{file.name}</figcaption>{failure}
-      {error && download}
+      <figcaption><button type="button" onClick={()=>setOpen(true)}>{file.name}</button></figcaption>{failure}
+      {error && <><Btn onClick={()=>setOpen(true)}>Open file</Btn>{download}</>}
     </figure> : <button className="attachment-document" onClick={() => setOpen(true)}>
       <FileText size={20}/><span><strong>{file.name}</strong><small>Preview document</small></span>
     </button>}
-    {open && createPortal(<Modal wide title={file.name} onClose={() => { setOpen(false); setError(''); }}>
-      <div className="attachment-reader">
-        {media ? <img src={url} alt={file.name}/> : type.kind === 'other' ?
-          <p>A content preview is unavailable for this file format.</p> :
-          blob ? <Suspense fallback={<p>Opening document…</p>}><DocumentContents blob={blob} type={type}/></Suspense> :
-          !error && <p role="status">Opening document…</p>}
-        {failure}
-      </div>
-      <footer><ErrorText error={job.error}/>{download}<Btn onClick={() => setOpen(false)}>Close</Btn></footer>
-    </Modal>, document.body)}
+    {open && <FileViewer api={api} file={file} blob={blob} close={()=>setOpen(false)}/>}
   </div>;
 }

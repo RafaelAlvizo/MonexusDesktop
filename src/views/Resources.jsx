@@ -1,4 +1,6 @@
 import FileBrowser from './FileBrowser.jsx';
+import FileViewer from './FileViewer.jsx';
+import { PeoplePicker } from './Sharing.jsx';
 import {
   Permissions,
   MoveItem,
@@ -212,6 +214,16 @@ function Editor({
     </Modal>
   );
 }
+function ShareFile({api,me,members,item,manage,close}) {
+  const [selected,select]=useState([]),[query,search]=useState(''),job=useJob();
+  const people=members.filter(p=>p.active && p.id!==me.id && p.name.toLowerCase().includes(query.toLowerCase()));
+  return <Modal title={'Share '+item.name} onClose={close}><div className="form-body scroll stack">
+    <input type="search" aria-label="Find teammates" placeholder="Find teammates" value={query} onChange={e=>search(e.target.value)}/>
+    <PeoplePicker label="Send to" options={people} value={selected} change={select}/>
+    <small>Recipients receive this file in their workspace inbox. Their existing access applies.</small><ErrorText error={job.error}/>
+    </div><footer>{manage && <Btn onClick={manage}>Manage access</Btn>}<Btn onClick={close}>Cancel</Btn><Btn kind="primary" disabled={!selected.length || job.busy}
+      onClick={()=>job.run(async()=>{await api.command('library.share',{id:item.id,recipients:selected});close();})}>Share file</Btn></footer></Modal>;
+}
 export default function Resources({ api, me, members, area, contributions, sharedId }) {
   const [scope, setScope] = useState(() =>
       sessionStorage.getItem('monexus.links.' + me.id) === 'personal'
@@ -235,7 +247,7 @@ export default function Resources({ api, me, members, area, contributions, share
     [moving, setMoving] = useState(null),
     [editing, edit] = useState(undefined),
     [remove, confirm] = useState(null),
-    [invitation, setInvitation] = useState(null),
+    [invitation, setInvitation] = useState(null), [sharing,share]=useState(null),
     [dragging, setDragging] = useState(false),
     [dropStatus, setDropStatus] = useState(''),
     job = useJob();
@@ -350,13 +362,12 @@ export default function Resources({ api, me, members, area, contributions, share
             {dropStatus || ('Drop ' + (canUpload && canLink ? 'files or links' : canUpload ? 'files' : 'links') + ' here')}
           </small>}
         </div>
-        {invitation && <Modal title={invitation.name} subtitle="Shared with you" onClose={() => setInvitation(null)}>
-          <footer><Btn kind="primary" onClick={() => job.run(async () => {
-            if (invitation.kind === 'link') openLink(invitation.url);
-            else await saveFile(api, invitation.file, invitation.name);
-            setInvitation(null);
-          })}>{invitation.kind === 'link' ? 'Open link' : 'Download file'}</Btn></footer>
-          <ErrorText error={job.error}/></Modal>}
+        {invitation?.kind==='file' && !sharing && <FileViewer api={api} file={{...invitation,id:invitation.file}} close={()=>setInvitation(null)} onShare={()=>share(invitation)}/>}
+        {invitation?.kind==='link' && <Modal title={invitation.name} subtitle="Shared with you" onClose={()=>setInvitation(null)}>
+          <footer><Btn kind="primary" onClick={()=>{openLink(invitation.url);setInvitation(null);}}>Open link</Btn></footer></Modal>}
+        {sharing && <ShareFile {...{api,me,members}} item={sharing} close={()=>share(null)} manage={canEdit || (canUpload && sharing.by===me.id && !sharing.independent) ? ()=>{
+          setPermission(sharing);share(null);setInvitation(null);
+        } : null}/>}
         <FileBrowser
           drive={area === "drive"} api={api}
           name={names[area]}
@@ -379,13 +390,14 @@ export default function Resources({ api, me, members, area, contributions, share
           move={canEdit ? setMoving : null}
           remove={area === 'docs' ? n => { job.setError(''); confirm(n); } : null}
           canRemove={n => canEdit || (n.by === me.id && (n.kind === 'file' ? canUpload : n.kind === 'link' && canLink))}
+          download={n=>job.run(()=>saveFile(api,n.file,n.name))}
           open={(n) =>
             job.run(async () => {
               if (n.kind === 'folder') {
                 path([...folders, n]);
                 find('');
               } else if (n.kind === 'link') await openLink(n.url);
-              else if (n.ready) await saveFile(api, n.file, n.name);
+              else if (n.ready) setInvitation(n);
               else edit(n);
             })
           }
