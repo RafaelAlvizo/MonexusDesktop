@@ -24,6 +24,7 @@ import {
 } from '../ui.jsx';
 import { PeoplePicker } from './Sharing.jsx';
 import { desktop, nativeAction } from '../native.mjs';
+import { usePresentationPrivacy } from '../sharePrivacy.mjs';
 
 function dateLabel(day) {
   return new Date(day + 'T12:00:00Z').toLocaleDateString(undefined, {
@@ -233,6 +234,7 @@ function ReportEditor({ api, entry, close, saved, onDraft, discard }) {
   );
 }
 export default function Eod({ api, me, members, tell, visible, requested }) {
+  const sharingPrivate = usePresentationPrivacy();
   const [day, setDay] = useState(''),
     [today, setToday] = useState(''),
     [editor, setEditor] = useState(null),
@@ -265,6 +267,7 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
         const key = 'monexus.eod.seen.' + me.id;
         if (
           s.eligible &&
+          !sharingPrivate &&
           s.due &&
           !s.submitted &&
           !opened.current &&
@@ -272,7 +275,7 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
         ) {
           localStorage.setItem(key, s.today);
           opened.current = s.today;
-          setEditor({ day: s.today, draft: drafts.current.get(s.today) });
+          setEditor({ day: s.today, draft: drafts.current.get(s.today), reminder:true });
           if (desktop) nativeAction('restore');
         }
       } catch {
@@ -294,7 +297,7 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
       window.removeEventListener('focus', wake);
       document.removeEventListener('visibilitychange', wake);
     };
-  }, [api, me.id, version]);
+  }, [api, me.id, version, sharingPrivate]);
   useEffect(() => {
     if (!visible) return;
     const refresh = () => bump((n) => n + 1);
@@ -456,7 +459,7 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
           close={() => setHistory(null)}
         />
       )}
-      {editor && (
+      {editor && !(editor.reminder && sharingPrivate) && (
         <ReportEditor
           key={editor.day}
           api={api}

@@ -3,9 +3,9 @@ using System.Drawing;
 using System.Windows.Forms;
 
 internal sealed class MeetingInvitation : Form {
-    readonly Action<bool> answer;
+    readonly Action<bool?> answer;
     bool answered;
-    internal MeetingInvitation(string caller, string meeting, Action<bool> answer) {
+    internal MeetingInvitation(string caller, string meeting, Action<bool?> answer) {
         this.answer = answer;
         Text = "Monexus Workspace"; TopMost = true; ShowInTaskbar = true;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -22,7 +22,7 @@ internal sealed class MeetingInvitation : Form {
         var join = Button("Join", 18, Color.FromArgb(29,101,222), true);
         var decline = Button("Decline", 186, Color.FromArgb(188,51,70), false);
         AcceptButton = join; CancelButton = decline;
-        FormClosed += (s,e) => { if (!answered) Reply(false); };
+        FormClosed += (s,e) => { if (!answered) Reply(null); };
     }
     static string Initials(string name) {
         var words = name.Trim().Split(new[]{' '}, StringSplitOptions.RemoveEmptyEntries);
@@ -38,7 +38,7 @@ internal sealed class MeetingInvitation : Form {
             FlatStyle=FlatStyle.Flat, Font=new Font("Segoe UI",10,FontStyle.Bold) };
         button.FlatAppearance.BorderSize=0; button.Click+=(s,e)=>{ Reply(yes); Close(); }; Controls.Add(button); return button;
     }
-    void Reply(bool join) { if (answered) return; answered=true; answer(join); }
+    void Reply(bool? join) { if (answered) return; answered=true; answer(join); }
     internal void Dismiss() { answered=true; Close(); }
 }
 

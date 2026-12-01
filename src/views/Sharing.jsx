@@ -63,7 +63,7 @@ export function accessSummary(item, uid) {
   if (mode === 'everyone')
     return item.folder && !item.independent ? 'Folder access' : 'Everyone';
   if (mode === 'admins') return 'Admins only';
-  if (mode === 'me') return 'Only me';
+  if (mode === 'me') return 'Me and workspace admins';
   return 'Selected people & roles';
 }
 export function Access({
@@ -74,6 +74,7 @@ export function Access({
   title = 'Who can view',
   folder = false,
   independent = false,
+  adminView = false,
 }) {
   const groups = useLoad(() => api.command('roles.list'), [api]),
     [search, find] = useState('');
@@ -105,7 +106,7 @@ export function Access({
               : 'Everyone in the workspace'}
           </option>
           <option value="admins">Admins only</option>
-          <option value="me">Only me</option>
+          <option value="me">{adminView ? 'Me and workspace admins' : 'Only me'}</option>
           <option value="selected">Specific people or roles</option>
         </select>
       </Label>
@@ -151,8 +152,8 @@ export function Access({
           {acl.exclude?.length ? ' (' + acl.exclude.length + ')' : ''}
         </summary>
         <PeoplePicker
-          label="Always exclude"
-          options={members.filter((m) => m.active)}
+          label={adminView ? 'Exclude members' : 'Always exclude'}
+          options={members.filter((m) => m.active && (!adminView || m.role === 'member'))}
           value={acl.exclude}
           change={(exclude) => set({ ...acl, exclude })}
         />
@@ -170,12 +171,14 @@ export function ViewAccess({
   return (
     <>
       <Access
+        adminView
         {...{ api, members }}
         folder={!!value.folder}
         independent={value.independent}
         acl={value.acl}
         set={(acl) => change({ acl })}
       />
+      <small>Workspace admins can view every item in this library.</small>
       {!!value.folder && (
         <div className="inheritance">
           {allowIndependent && (

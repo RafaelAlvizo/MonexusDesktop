@@ -1416,14 +1416,21 @@ details > .form-grid {
 .chat-page .feed-posts { padding-inline:clamp(18px,5vw,84px); }
 .chat-day { display:flex; align-items:center; gap:12px; font-size:11px; color:var(--dim); margin:18px 0 22px; font-weight:600; }
 .chat-day::before,.chat-day::after { content:''; height:1px; background:var(--line); flex:1; }
-.chat-message { position:relative; padding:7px 0 9px; }
+.chat-message { position:relative; padding:5px 0 3px; }
+.chat-message.grouped { padding-top:0; }
+.chat-message .sr-only {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
 .chat-message .row { gap:9px; }
 .chat-message .row strong {font-size:13px;}
-.chat-message > p:not(:empty) { margin:4px 0 2px 32px; padding:9px 13px; font-size:14px; }
+.chat-message > p:not(:empty) { margin:2px 0 1px 32px; padding:6px 11px; font-size:14px; }
 .chat-message mark { background:var(--tint); color:var(--accent); border-radius:4px; font-weight:650; }
 .inline-chat-link {text-decoration:underline;color:var(--accent);padding:0;font:inherit;}
 .chat-message .post-actions { margin-left:32px; opacity:1; }
-.chat-message:not(:hover):not(:focus-within) .post-actions button:not(.has-reactions) { opacity:0; }
+.chat-message .post-actions:not(:has(.has-reactions)) {position:absolute;right:0;top:0;background:var(--paper);border-radius:6px;z-index:1;}
+@media (hover:hover) {
+  .chat-message:not(:hover):not(:focus-within) .post-actions:not(:has(.has-reactions)) {opacity:0;pointer-events:none;}
+  .chat-message:not(:hover):not(:focus-within) .post-actions button:not(.has-reactions) {opacity:0;}
+}
+@media (hover:none) { .chat-message .post-actions:not(:has(.has-reactions)) {position:static;} }
 .post-actions button:focus-visible { outline:2px solid var(--accent); }
 .chat-message .post-actions .has-reactions { border:1px solid var(--line); background:var(--paper); border-radius:12px; padding:2px 8px; }
 .chat-page .composer { display:flex; flex-direction:column; gap:8px; padding:12px 14px; box-shadow:0 2px 10px #102d2010; max-height:55%; }
@@ -2002,5 +2009,8 @@ input::placeholder,textarea::placeholder {color:var(--dim);opacity:1;}
 .note-image-tools {background:var(--hover);color:var(--ink);border-radius:7px;padding:7px 9px;margin-top:6px;}
 .note-image-tools input[type=range] {padding:0;width:clamp(80px,16vw,180px);accent-color:var(--accent);}
 .note-image-tools output {font-variant-numeric:tabular-nums;}
+.note-body-frame {position:relative;min-width:0;}
+.rich-note img.selected-picture {outline:2px solid var(--accent);}
+.note-resize-handle {position:absolute;transform:translate(-100%,-100%);display:grid;place-items:center;width:22px;height:22px;padding:0;border:1px solid white;border-radius:4px;background:var(--accent);color:white;touch-action:none;cursor:nwse-resize;}
 
 .pdf-unlock {max-width:360px;margin:24px auto;}.pdf-unlock label {display:grid;gap:6px;}

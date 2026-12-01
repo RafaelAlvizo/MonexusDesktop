@@ -393,7 +393,8 @@ async function getWorkspace(user) {
     watchRoom(id, cb, fail) {
       return f.onSnapshot(
         f.collection(db, 'meetings', id, 'peers'),
-        (snap) => cb(snap.docs.map((d) => d.data())),
+        { includeMetadataChanges: true },
+        (snap) => { if (!snap.metadata.fromCache) cb(snap.docs.map((d) => d.data())); },
         fail,
       );
     },

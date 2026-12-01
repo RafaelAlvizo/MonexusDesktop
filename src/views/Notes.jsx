@@ -225,7 +225,7 @@ function ShareNote({ note, members, close, apply }) {
     </Modal>
   );
 }
-export default function Notes({ api, me, members, contributions, initialNote, initialScope, popOut }) {
+export default function Notes({ api, me, members, contributions, initialNote, initialScope, popOut, singleNote = false }) {
   const book = notebook(api),
     records = useSyncExternalStore(book.subscribe, book.get);
   const [scope, setScope] = useState(initialScope === 'shared' ? 'shared' : 'mine'),
@@ -289,7 +289,7 @@ export default function Notes({ api, me, members, contributions, initialNote, in
     .sort((a, b) =>
       sort === 'title' ? a.title.localeCompare(b.title) : b.at - a.at,
     );
-  const note = list.find((n) => n.id === selected) || list[0],
+  const note = singleNote ? notes.find(n => n.id === selected) : list.find((n) => n.id === selected) || list[0],
     record = records.find((r) => r.note.id === note?.id);
   const canCreate = mayContribute(contributions, 'notes', me);
   const owner = note?.owner === me.id;
@@ -357,10 +357,10 @@ export default function Notes({ api, me, members, contributions, initialNote, in
   return (
     <div
       className={
-        'notebook ' + (expanded ? 'expanded ' : '') + (mobile ? 'reading' : '')
+        'notebook ' + (expanded || singleNote ? 'expanded ' : '') + (mobile ? 'reading' : '')
       }
     >
-      <aside className="notebook-folders">
+      {!singleNote && <><aside className="notebook-folders">
         <h1>Notes</h1>
         {sidebarButton(
           'My notes',
@@ -494,13 +494,14 @@ export default function Notes({ api, me, members, contributions, initialNote, in
           <small>{loaded ? 'No notes here yet.' : 'Loading notes…'}</small>
         )}
       </section>
+      </>}
       <section className="note-sheet">
         {note ? (
           <>
             <div className="note-sheet-tools">
-              <Btn onClick={() => expand(!expanded)}>
+              {!singleNote && <Btn onClick={() => expand(!expanded)}>
                 {expanded ? 'Show My Notes' : 'Hide My Notes'}
-              </Btn>
+              </Btn>}
               {popOut && !!note.rev && <Btn onClick={() => popOut('notes', { note: note.id, scope }, note.title || 'Notes')}>
                 Pop out note
               </Btn>}
@@ -511,9 +512,9 @@ export default function Notes({ api, me, members, contributions, initialNote, in
                   Delete note
                 </Btn>
               )}
-              <button className="note-back" onClick={() => showEditor(false)}>
+              {!singleNote && <button className="note-back" onClick={() => showEditor(false)}>
                 <ChevronLeft size={16} /> Notes
-              </button>
+              </button>}
               <span>
                 {owner
                   ? record.error
@@ -594,7 +595,16 @@ export default function Notes({ api, me, members, contributions, initialNote, in
                     <ErrorText error={record.error} />
                     <Btn onClick={() => book.flush(note.id)}>Retry</Btn>
                     <Btn
-                      onClick={() => job.run(async()=>{select(await book.recover(note.id));await book.reload();})} disabled={job.busy}
+                      onClick={() => job.run(async()=>{
+                        const id = await book.recover(note.id);
+                        if (singleNote) {
+                          const url = new URL(location.href);
+                          url.searchParams.set('note', id);
+                          history.replaceState(null, '', url);
+                        }
+                        select(id);
+                        await book.reload();
+                      })} disabled={job.busy}
                     >
                       Keep as a new note
                     </Btn>
@@ -612,9 +622,9 @@ export default function Notes({ api, me, members, contributions, initialNote, in
           <div className="resource-empty">
             <NotebookPen size={32} />
             <h3>
-              {scope === 'shared' ? 'Shared notes appear here' : 'Start a note'}
+              {singleNote ? loadError || (loaded ? 'This note is no longer available.' : 'Loading note…') : scope === 'shared' ? 'Shared notes appear here' : 'Start a note'}
             </h3>
-            {scope === 'mine' && (
+            {!singleNote && scope === 'mine' && (
               <Btn icon={SquarePen} disabled={!canCreate} onClick={compose}>
                 Create a note
               </Btn>

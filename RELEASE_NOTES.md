@@ -1,19 +1,20 @@
-<!-- Before shipping each desktop update, replace the sections below with its user-facing changes.
-Use a ## heading followed by one or more single-line bullets. The desktop build supplies the installed
-version from MONEXUS_RELEASE_VERSION (or package.json locally). This file also supplies GitHub release notes. -->
+<!-- Use topic headings and single-line bullets. The desktop build supplies the installed version. -->
 
-## File previews
-- Click an image, PDF, video, audio file or document in Drive or Documentation to open it inside Monexus. Use the bottom toolbar to share the file or download a copy.
-- Zoom into images, including HEIC and TIFF photos, turn PDF pages, read text and Office documents, or open files inside ZIP archives. Other binary files have a paged contents view.
-- Open attachments in conversations, tickets and Sensitive data using the same file viewer. Web links still open in your browser.
+## Workspace files
+- Workspace admins can browse and open restricted folders, classified documents, and files in Documentation, Drive, and Sensitive data.
 
 ## Notes
-- Paste a screenshot directly into a note. Click the image and adjust Image width to resize it. Screenshots stay with the note when you share it.
+- Click Pop out note to open just that note in its own window.
+- Select a screenshot in a note and drag its lower-right corner to resize it. You can also use the Image width slider or focus the corner and press the arrow keys.
+
+## Screen sharing
+- In a meeting, click Share and choose an application window or tab to start presenting immediately. Select audio in the picker when the source supports it. Use Audio to mute or unmute your voice independently.
+- Window and tab sharing keep desktop banners outside the shared picture. Monexus pauses its notification pop-ups during sharing.
+- Use Hide controls on the floating presenter toolbar and Show controls to bring it back. Open More for recording, transcription, whiteboard, and meeting settings.
 
 ## Meetings
-- Click Record to capture meeting audio. Click Stop recording to choose where to save the WebM file. If the meeting closes or you cancel saving, open Meetings → Unsaved recordings on the same device to play or save it.
-- When you share your screen with sound, call playback is muted on your device to prevent echo. Your usual listening volume returns when sound sharing ends.
-- Open Meetings → Transcriptions and click a meeting title to read the transcript with speakers and timestamps. Download .txt is also available.
+- After removal, select Join again in the call window or Join meeting under Meetings → Live now. The meeting’s admission settings still apply.
+- When someone declines an invitation, the host and workspace admins can see who declined in Inbox → Meetings.
 
-## Appearance
-- Light, dark and system themes now apply to meeting controls, captions, file viewers and form fields. Sidebar search stays readable in both modes.
+## Chat
+- Channels and direct messages use tighter spacing and group consecutive messages from the same sender. Hover over a message or focus its controls to reply or react.

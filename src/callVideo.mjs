@@ -1,7 +1,8 @@
 // Keep the physical camera separate from the optional processed WebRTC track.
-export function callVideo({ devices, send, sendAudio = async () => {}, changed, failed, initialEffect = { mode:'none' }, processCamera }) {
+export function callVideo({ devices, send, sendAudio = async () => {}, protect, changed, failed, initialEffect = { mode:'none' }, processCamera }) {
   let current = null, source = '', deviceId = '', restoreCamera = false;
   let effect = initialEffect, pending = Promise.resolve();
+  let privacy;
   const lifetime = new AbortController();
   const stopped = () => lifetime.signal.aborted;
   function queue(operation) {
@@ -36,7 +37,7 @@ export function callVideo({ devices, send, sendAudio = async () => {}, changed, 
       if (input && (!track || track.readyState === 'ended' || input.getVideoTracks()[0].readyState === 'ended'))
         throw Error('The video device stopped.');
       await send(track || null);
-      await sendAudio(kind === 'screen' ? input?.getAudioTracks?.()[0] || null : null);
+      await sendAudio(kind === 'screen' ? input?.getAudioTracks?.()[0] || null : null, kind === 'screen');
       if (stopped()) return;
       release(current, input);
       current = next;
@@ -50,7 +51,7 @@ export function callVideo({ devices, send, sendAudio = async () => {}, changed, 
     } catch (e) {
       if (!stopped()) {
         await send(current?.output.getVideoTracks()[0] || null).catch(() => {});
-        await sendAudio(source === 'screen' ? current?.input.getAudioTracks?.()[0] || null : null).catch(() => {});
+        await sendAudio(source === 'screen' ? current?.input.getAudioTracks?.()[0] || null : null, source === 'screen').catch(() => {});
       }
       throw e;
     } finally {
@@ -61,6 +62,8 @@ export function callVideo({ devices, send, sendAudio = async () => {}, changed, 
     const restore = restoreCamera;
     restoreCamera = false;
     release(current);
+    privacy?.release();
+    privacy = null;
     await sendAudio(null);
     if (restore && !stopped()) {
       try { await replace(await capture(deviceId), 'camera'); return; }
@@ -87,19 +90,33 @@ export function callVideo({ devices, send, sendAudio = async () => {}, changed, 
       if (source === 'camera') await replace(null, '');
     }),
     stopScreen: () => queue(async () => { if (source === 'screen') await stopSharing(); }),
-    present: stream => {
-      const result = queue(async () => {
-        restoreCamera = source === 'camera';
-        await replace(stream, 'screen');
-      });
-      return result.finally(() => { if (current?.input !== stream) release({ input:stream }); });
-    },
     share: () => queue(async () => {
       if (source === 'screen') return stopSharing();
-      const stream = await devices.getDisplayMedia({ video:true, audio:false });
-      restoreCamera = source === 'camera';
-      await replace(stream, 'screen');
+      privacy = protect?.();
+      let stream;
+      try {
+        // Open the native picker within the button's user activation.
+        stream = await devices.getDisplayMedia({
+          video:{displaySurface:'window'}, audio:{restrictOwnAudio:true},
+          monitorTypeSurfaces:'exclude', surfaceSwitching:'exclude', selfBrowserSurface:'exclude',
+          windowAudio:'window', systemAudio:'exclude',
+        });
+        if (stopped()) return;
+        await privacy?.ready;
+        if (!['window','browser'].includes(stream.getVideoTracks()[0]?.getSettings?.().displaySurface))
+          throw Error('Choose an application window or tab to keep desktop notifications private.');
+        restoreCamera = source === 'camera';
+        await replace(stream, 'screen');
+      } catch (error) {
+        if (!['NotAllowedError','AbortError'].includes(error.name)) throw error;
+      } finally {
+        if (!stream || current?.input !== stream) {
+          if (stream) release({input:stream});
+          privacy?.release();
+          privacy = null;
+        }
+      }
     }),
-    close() { lifetime.abort(); release(current); current = null; },
+    close() { lifetime.abort(); release(current); current = null; privacy?.release(); },
   };
 }

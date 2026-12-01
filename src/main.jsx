@@ -33,6 +33,7 @@ import { releaseVersion, releaseSections } from './releaseNotes.mjs';
 
 import { QuickActions, useNavigationOrder } from './Navigation.jsx';
 import { desktop, nativeAction } from './native.mjs';
+import { presentationPrivate, usePresentationPrivacy } from './sharePrivacy.mjs';
 import { defaultPrefs, isAdmin, deliveryAudience } from '../functions/core/model.mjs';
 import {
   Avatar,
@@ -168,6 +169,7 @@ function SignIn({ onClose, connect }) {
   );
 }
 function App({ showRelease }) {
+  const sharingPrivate = usePresentationPrivacy();
   const [compose, setCompose] = useState(null);
   const [opened,setOpened]=useState([]), [targets,setTargets]=useState({}), [dashboardChannels,setDashboardChannels]=useState(null);
   const [profileId, setProfileId] = useState('');
@@ -187,6 +189,10 @@ function App({ showRelease }) {
     [channelId, setChannelId] = useState(''),
     [inboxMessage, setInboxMessage] = useState(null);
   const [chatAlerts, setChatAlerts] = useState([]);
+  useEffect(() => {
+    if (!detached) nativeAction('presentation_privacy', { active: sharingPrivate });
+    if (sharingPrivate) { setChatAlerts([]); setNotice(''); }
+  }, [sharingPrivate]);
   const presence = useRef('Online'),
     settings = useRef(prefs), navigation = useRef(0);
   settings.current = prefs;
@@ -194,6 +200,7 @@ function App({ showRelease }) {
     mounted = useRef(true),
     restore = useRef(0);
   const tell = (msg) => {
+    if (presentationPrivate()) return;
     setNotice(msg?.kind === 'workspace_banner' || typeof msg === 'string' ? msg : humanError(msg));
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setNotice(''), 6000);
@@ -361,7 +368,7 @@ function App({ showRelease }) {
     () =>
       !detached && api ? api.watchAlerts((e) => {
         if(e.eodDay)window.dispatchEvent(new Event('monexus-eod-update'));
-        if (!['Online', 'Idle'].includes(presence.current)) return;
+        if (presentationPrivate() || !['Online', 'Idle'].includes(presence.current)) return;
         const p = settings.current;
         if (desktop) {
           nativeAction('deliver_notification', {
@@ -707,6 +714,7 @@ function App({ showRelease }) {
             <Canvas key={sharedItem} {...shared} initialId={sharedItem} />
           ) : place === 'notes' ? (
             <Notes {...shared} key={sharedItem} initialNote={sharedItem || (detached && windowParams.get('note'))}
+              singleNote={detached === 'notes' && !!windowParams.get('note')}
               initialScope={sharedItem ? 'shared' : detached && windowParams.get('scope')} popOut={detached ? null : popOut} />
           ) : place === 'vault' ? (
             <Vault {...shared} />
@@ -768,12 +776,12 @@ function App({ showRelease }) {
       {showAuth && (
         <SignIn onClose={() => authDialog(false)} connect={connect} />
       )}
-      {!!chatAlerts.length && <aside className="chat-alerts" aria-label="Message notifications">
+      {!sharingPrivate && !!chatAlerts.length && <aside className="chat-alerts" aria-label="Message notifications">
         {chatAlerts.map(n => <ChatAlert key={n.id} notice={n} person={space.members.find(p => p.id === n.sender)}
           close={() => setChatAlerts(old => old.filter(x => x.id !== n.id))}
           open={() => openSignal(n.id)} reply={(body,id) => api.command('channel.post',{channel:n.channel,body,id})}/>)}
       </aside>}
-      {notice && (
+      {!sharingPrivate && notice && (
         <div
           className="toast"
           role="status"
@@ -808,6 +816,7 @@ function App({ showRelease }) {
 }
 function Workspace() {
   const [release, show] = useState(false);
+  const sharingPrivate = usePresentationPrivacy();
   useEffect(() => {
     if (detached) return;
     const key = 'monexus.release.seen';
@@ -822,7 +831,7 @@ function Workspace() {
     nativeAction('release_status');
     return () => desktop.removeEventListener('message', receive);
   }, []);
-  return <><App showRelease={() => show(true)}/>{release && <Modal className="release-dialog" title="What’s new in Monexus" subtitle={'Installed version '+releaseVersion} onClose={() => show(false)}>
+  return <><App showRelease={() => show(true)}/>{release && !sharingPrivate && <Modal className="release-dialog" title="What’s new in Monexus" subtitle={'Installed version '+releaseVersion} onClose={() => show(false)}>
     <div className="form-body release-notes">
       {releaseSections.map(section => <section key={section.title}><h3>{section.title}</h3><ul>
         {section.items.map(item => <li key={item}>{item}</li>)}</ul></section>)}</div>

@@ -150,10 +150,6 @@ function Editor({
               <details>
                 <summary>Permissions · {accessSummary(v, api.uid)}</summary>
                 <ViewAccess {...{ api, members }} value={v} change={patch} />
-                <small>
-                  Admins retain access to items they create unless explicitly
-                  excluded.
-                </small>
               </details>
             )}
             <details>

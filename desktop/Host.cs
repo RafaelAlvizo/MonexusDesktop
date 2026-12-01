@@ -72,6 +72,7 @@ internal class WorkspaceWindow : Form {
         }
     }
     string notificationAccount = "";
+    bool presentationPrivacy;
     static readonly System.Text.RegularExpressions.Regex NoticeAddress = new System.Text.RegularExpressions.Regex(
         @"^monexus-workspace:notice/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,400})$");
     void OpenPendingNotice() {
@@ -368,7 +369,7 @@ internal class WorkspaceWindow : Form {
                             if(!activeCall || !Convert.ToBoolean(message["sharing"])){dismissControls();break;}
                             if(controls==null) {
                                 controls=new PresenterControls(child,action=>{
-                                    if(action=="meeting" || action=="settings" || action=="end"){
+                                    if(action!="mic" && action!="stop"){
                                         if(child.WindowState==FormWindowState.Minimized)child.WindowState=FormWindowState.Normal;
                                         child.Activate();
                                     }
@@ -376,7 +377,10 @@ internal class WorkspaceWindow : Form {
                                 });
                                 controls.Show();
                             }
-                            controls.UpdateAudio(Convert.ToBoolean(message["mic"]),Convert.ToBoolean(message["busy"]));break;
+                            controls.UpdateAudio(Convert.ToBoolean(message["mic"]),Convert.ToBoolean(message["busy"]),
+                                message.ContainsKey("moderator") && Convert.ToBoolean(message["moderator"]),
+                                message.ContainsKey("recording") && Convert.ToBoolean(message["recording"]),
+                                message.ContainsKey("transcribing") && Convert.ToBoolean(message["transcribing"]));break;
                         case "close_window":allowClose=true;child.Close();break;
                     }
                 } catch(Exception) { if(!child.IsDisposed)core.PostWebMessageAsString("Windows could not complete the window action."); }
@@ -570,12 +574,19 @@ internal class WorkspaceWindow : Form {
                         if (MeetingAddress.IsMatch(address)) InstallPaths.StartInstalledExecutable(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Monexus.exe"), address);
                     }
                     if(command=="dismiss_invite" && Convert.ToString(msg["room"]) == inviteRoom && invitePrompt != null) ((MeetingInvitation)invitePrompt).Dismiss();
-                    if(command=="meeting_invite") {
+                    if(command=="presentation_privacy") {
+                        presentationPrivacy=Convert.ToBoolean(msg["active"]);
+                        if(presentationPrivacy){
+                            foreach(var card in messages.ToArray()) card.Close();
+                            if(invitePrompt!=null)((MeetingInvitation)invitePrompt).Dismiss();
+                        }
+                    }
+                    if(command=="meeting_invite" && !presentationPrivacy) {
                         string room=Convert.ToString(msg["room"]);
                         if(invitePrompt!=null) invitePrompt.Dispose();
                         inviteRoom=room;
                         var prompt=new MeetingInvitation(Convert.ToString(msg["caller"]), Convert.ToString(msg["title"]), join=>{
-                            if (!IsDisposed) core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="meeting_invite_action",room,join}));
+                            if (!IsDisposed) core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="meeting_invite_action",room,join=join==true,dismissed=!join.HasValue}));
                         });
                         invitePrompt=prompt;
                         prompt.FormClosed+=(o,evt)=>{if(invitePrompt==prompt)invitePrompt=null;};
@@ -616,7 +627,7 @@ internal class WorkspaceWindow : Form {
                     }
                     if(command=="reply_result" && Convert.ToString(msg["account"])==notificationAccount)
                         foreach(var card in messages.ToArray()) if(card.Signal==Convert.ToString(msg["signal"]))card.Result(Convert.ToString(msg["error"]));
-                    if(command=="deliver_notification"){
+                    if(command=="deliver_notification" && !presentationPrivacy){
                         bool sound=Convert.ToBoolean(msg["sound"]),banner=Convert.ToBoolean(msg["banner"]);
                         string title=Convert.ToString(msg["title"]),body=Convert.ToString(msg["body"]);
                         string signal=msg.ContainsKey("signal") ? Convert.ToString(msg["signal"]) : "";

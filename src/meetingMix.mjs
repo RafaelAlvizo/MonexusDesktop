@@ -5,7 +5,10 @@ import simdUrl from '@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url';
 // Keep one outgoing audio track while the microphone and presentation change independently.
 export function meetingMix(context) {
   const output = context.createMediaStreamDestination();
+  // Keep the sender compatible with peers that negotiated a mono microphone.
+  output.channelCount = 1;
   let mic = null, screen = null, gateTimer, neural, ready;
+  let voiceTrack = null, suppressVoice = false, presenting = false;
   function clearMic() {
     clearInterval(gateTimer);
     if (neural) { neural.onprocessorerror=null; neural.destroy(); neural.disconnect(); neural=null; }
@@ -13,11 +16,15 @@ export function meetingMix(context) {
     mic = null;
   }
   function microphone(track, suppress) {
+    voiceTrack = track;
+    suppressVoice = suppress;
     clearMic();
     if (!track) return;
     const input = context.createMediaStreamSource(new MediaStream([track]));
     mic = [input];
-    if (!suppress) { input.connect(output); return; }
+    // During a presentation use the microphone's capture-time processing.
+    // A backgrounded meeting window can throttle the timer driving the voice gate.
+    if (!suppress || presenting) { input.connect(output); return; }
     const filter = context.createBiquadFilter(), meter = context.createAnalyser(), gate = context.createGain();
     filter.type = 'highpass'; filter.frequency.value = 95;
     meter.fftSize = 1024;
@@ -56,9 +63,12 @@ export function meetingMix(context) {
   }
   return {
     track: output.stream.getAudioTracks()[0], microphone,
-    presentation(track) {
+    presentation(track, active) {
+      const wasPresenting = presenting;
+      presenting = active;
       screen?.disconnect(); screen = null;
       if (track) { screen = context.createMediaStreamSource(new MediaStream([track])); screen.connect(output); }
+      if (voiceTrack && wasPresenting !== presenting) microphone(voiceTrack, suppressVoice);
     },
     close() { clearMic(); screen?.disconnect(); output.stream.getTracks().forEach(t => t.stop()); output.disconnect(); },
   };

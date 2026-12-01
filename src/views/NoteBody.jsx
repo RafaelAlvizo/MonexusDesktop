@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { MoveDiagonal2 } from 'lucide-react';
 
 import FileViewer from './FileViewer.jsx';
 import { Btn, ErrorText } from '../ui.jsx';
@@ -100,6 +101,7 @@ export default function NoteBody({ note, change, api, book }) {
             });
       }
       if (entry.url && image.getAttribute('src') !== entry.url) image.src = entry.url;
+      image.draggable = false;
     }
     for (const [key, entry] of cache.current)
       if (!used.has(key)) {
@@ -120,7 +122,9 @@ export default function NoteBody({ note, change, api, book }) {
   }, [api, note.id]);
   const editor = useRef(null),
     last = useRef(null),
-    selection = useRef(null);
+    selection = useRef(null),
+    drag = useRef(null);
+  const [corner, setCorner] = useState(null);
   useLayoutEffect(() => {
     if (last.current === note.rich && (note.rich || editor.current.innerText === note.body)) return;
     const el = editor.current;
@@ -129,6 +133,21 @@ export default function NoteBody({ note, change, api, book }) {
     last.current = note.rich;
     hydrate();
   }, [note.rich, note.body]);
+  useLayoutEffect(() => {
+    const el = editor.current;
+    const image = selected && el.querySelector('img[data-note-image="' + selected.key + '"]');
+    if (!image) { setCorner(null); select(null); return; }
+    function measure() {
+      const rect = image.getBoundingClientRect(), origin = el.parentElement.getBoundingClientRect();
+      setCorner({ x: rect.right - origin.left, y: rect.bottom - origin.top, limit: el.clientWidth });
+    }
+    image.classList.add('selected-picture');
+    const observer = new ResizeObserver(measure);
+    observer.observe(image);
+    observer.observe(el);
+    measure();
+    return () => { observer.disconnect(); image.classList.remove('selected-picture'); };
+  }, [selected?.key, note.rich]);
   function publish() {
     const el = editor.current;
     const markup = document.createElement('div');
@@ -183,8 +202,9 @@ export default function NoteBody({ note, change, api, book }) {
   function resize(width) {
     const image = editor.current.querySelector('img[data-note-image="' + selected.key + '"]');
     if (!image) return;
-    image.width = imageWidth(width);
-    select({ key: selected.key, width: image.width });
+    const requested = imageWidth(width);
+    image.width = requested;
+    select({ key: selected.key, width: requested });
     publish();
   }
   function remember() {
@@ -264,12 +284,12 @@ export default function NoteBody({ note, change, api, book }) {
               type="range"
               aria-label="Image width"
               min="40"
-              max={Math.max(1440, selected.width)}
+              max={Math.max(40, corner?.limit || selected.width)}
               step="1"
-              value={selected.width}
+              value={Math.min(selected.width, corner?.limit || selected.width)}
               onChange={(e) => resize(e.target.value)}
             />
-            <output>{selected.width} px</output>
+            <output>{Math.min(selected.width, corner?.limit || selected.width)} px</output>
           </label>
           <Btn onClick={() => setView(selected.key)}>Open screenshot</Btn>
           {book.picture(selected.key) && !pending && (
@@ -302,7 +322,7 @@ export default function NoteBody({ note, change, api, book }) {
           close={() => setView(null)}
         />
       )}
-      <div
+      <div className="note-body-frame"><div
         className="rich-note"
         role={change ? 'textbox' : 'document'}
         aria-label="Note body"
@@ -322,19 +342,38 @@ export default function NoteBody({ note, change, api, book }) {
         onKeyUp={remember}
         onBlur={remember}
         onDrop={(e) => e.preventDefault()}
-        onClick={(e) => {
+        onPointerDown={(e) => {
           const image = e.target.closest('img[data-note-image]');
-          if (image) {
-            if (change)
-              select({
-                key: image.dataset.noteImage,
-                width: imageWidth(image.getAttribute('width')),
-              });
-            else setView(image.dataset.noteImage);
+          if (image && change) {
+            e.preventDefault();
+            select({
+              key: image.dataset.noteImage,
+              width: imageWidth(image.getAttribute('width')),
+            });
           } else select(null);
         }}
+        onClick={e => { if (!change && e.target.dataset.noteImage) setView(e.target.dataset.noteImage); }}
         onPaste={paste}
       />
+      {change && selected && corner && <button type="button" className="note-resize-handle"
+        style={{ left: corner.x, top: corner.y }} aria-label="Resize image" title="Drag to resize, or use the arrow keys"
+        onPointerDown={e => {
+          e.preventDefault();
+          const image = editor.current.querySelector('img[data-note-image="' + selected.key + '"]');
+          drag.current = { x: e.clientX, width: image.getBoundingClientRect().width };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={e => {
+          if (drag.current && e.currentTarget.hasPointerCapture(e.pointerId))
+            resize(Math.min(corner.limit, Math.round(drag.current.width + e.clientX - drag.current.x)));
+        }}
+        onLostPointerCapture={() => { drag.current = null; }}
+        onKeyDown={e => {
+          if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+          e.preventDefault();
+          resize(Math.min(corner.limit, Math.min(selected.width, corner.limit) + (e.key === 'ArrowLeft' ? -10 : 10)));
+        }}><MoveDiagonal2 size={14}/></button>}
+      </div>
     </>
   );
 }

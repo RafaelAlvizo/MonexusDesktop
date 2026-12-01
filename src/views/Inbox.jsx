@@ -40,7 +40,7 @@ export default function Inbox({ api, open, showRelease }) {
   const release = section === 'General' || section === 'Updates';
   return <div className="page inbox-page">
     <div className="page-head"><div><div className="eyebrow">Workspace</div><h1>Inbox</h1></div></div>
-    <Tabs values={['General', 'GitHub', 'Boards', 'Sharing', 'Updates']} value={section} onChange={choose}/>
+    <Tabs values={['General', 'GitHub', 'Boards', 'Sharing', 'Meetings', 'Updates']} value={section} onChange={choose}/>
     <section className="panel notice-list" aria-label={section + ' notifications'}>
       {release && <button className="activity-row release-link" onClick={showRelease}>
         <span className="activity-icon"><Sparkles size={19}/></span>

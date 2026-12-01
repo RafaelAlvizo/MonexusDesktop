@@ -54,6 +54,7 @@ export const events = [
   'board_activity',
   'sharing',
   'meeting_call',
+  'meeting_declined',
   'meeting_reminder',
 ];
 export const githubEvents = ['pr_opened', 'pr_ready', 'pr_merged', 'pr_closed', 'push'];
@@ -62,6 +63,7 @@ export function inboxSection(n) {
   if (githubEvents.includes(n.type)) return 'GitHub';
   if ((n.board && (eventGroups.Boards.includes(n.type) || n.type === 'mention')) || n.type === 'board_activity') return 'Boards';
   if (n.type === 'sharing') return 'Sharing';
+  if (n.type === 'meeting_declined') return 'Meetings';
   if (n.type === 'developer_update') return 'Updates';
   return null;
 }
@@ -69,9 +71,9 @@ export const eventGroups = {
   Boards: ['assignment', 'ticket_activity', 'ticket_comment', 'ticket_move', 'board_activity'],
   Messages: ['direct_message', 'channel_message', 'announcement', 'mention'],
   GitHub: githubEvents,
-  Workspace: ['sharing', 'meeting_call', 'meeting_reminder', 'eod_report'],
+  Workspace: ['sharing', 'meeting_call', 'meeting_declined', 'meeting_reminder', 'eod_report'],
 };
-export const supportsInbox = type => githubEvents.includes(type) || eventGroups.Boards.includes(type) || ['mention', 'sharing'].includes(type);
+export const supportsInbox = type => githubEvents.includes(type) || eventGroups.Boards.includes(type) || ['mention', 'sharing', 'meeting_declined'].includes(type);
 export function deliverySetting(rules, event, method) {
   const previous = ['ticket_move', 'ticket_comment'].includes(event) ? 'ticket_activity' : null;
   return rules?.[event]?.[method] ?? (previous ? rules?.[previous]?.[method] : undefined);
@@ -94,6 +96,7 @@ export const eventNames = {
   board_activity: 'Board settings and ideas',
   sharing: 'Sharing invitations',
   meeting_call: 'Incoming calls',
+  meeting_declined: 'Declined invitations',
   meeting_reminder: 'Scheduled meetings',
   mention: 'Mention',
   announcement: 'Announcement',

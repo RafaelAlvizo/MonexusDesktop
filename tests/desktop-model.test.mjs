@@ -80,7 +80,7 @@ test('a cancelled share keeps the camera and closing during capture releases the
 
 test('background changes reuse the camera and restore the selected effect after a presentation', async () => {
   function stream(name) {
-    const track = {name, readyState:'live', stop() { this.readyState='ended'; }};
+    const track = {name, readyState:'live', getSettings:()=>({displaySurface:'window'}), stop() { this.readyState='ended'; }};
     return {getTracks:()=>[track], getVideoTracks:()=>[track]};
   }
   const cameras = [], outputs = [], sent = [];
@@ -221,12 +221,30 @@ test('a screened presentation sends its audio independently and releases every c
   const makeTrack = () => ({readyState:'live', stop() {this.readyState='ended';}});
   const picture=makeTrack(), sound=makeTrack(), sent=[];
   const picked={getVideoTracks:()=>[picture],getAudioTracks:()=>[sound],getTracks:()=>[picture,sound]};
-  const call=callVideo({devices:{},send:async()=>{},sendAudio:async t=>sent.push(t),changed:()=>{},failed:assert.fail});
-  await call.present(picked);
+  picture.getSettings=()=>({displaySurface:'window'});
+  const call=callVideo({devices:{getDisplayMedia:async options=>{
+    assert.equal(options.monitorTypeSurfaces,'exclude');
+    assert.equal(options.windowAudio,'window');
+    return picked;
+  }},send:async()=>{},sendAudio:async t=>sent.push(t),changed:()=>{},failed:assert.fail});
+  await call.share();
   assert.equal(sent.at(-1),sound);
   await call.stopScreen();
   assert.equal(sent.at(-1),null); assert.equal(picture.readyState,'ended'); assert.equal(sound.readyState,'ended');
   await call.stopScreen(); call.close();
+});
+
+test('a picker that returns a monitor or an unknown surface cannot start a private presentation', async () => {
+  for (const surface of ['monitor', undefined]) {
+    const track = { getSettings: () => ({displaySurface:surface}), stop() { this.ended = true; } };
+    const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
+    let released = false;
+    const call = callVideo({devices:{getDisplayMedia:async () => stream}, send:assert.fail,
+      protect:() => ({ready:Promise.resolve(),release:() => {released=true;}}), changed:assert.fail, failed:assert.fail});
+    await assert.rejects(call.share(), /window or tab/);
+    assert.ok(released && track.ended);
+    call.close();
+  }
 });
 
 test('transcription downloads preserve names, punctuation, chronology and spaced paragraphs', () => {

@@ -603,6 +603,9 @@ function Feed({
           .filter((m) => !pinned || m.pinned)
           .map((m, i, shown) => {
             const person = members.find((x) => x.id === m.by);
+            const previous = shown[i - 1];
+            const grouped = !pinned && previous?.by === m.by && m.at - previous.at < 5 * 60000 &&
+              new Date(m.at).toDateString() === new Date(previous.at).toDateString() && !m.pinned && !m.editedAt;
             return (
               <React.Fragment key={m.id}>
                 {(!i ||
@@ -620,11 +623,11 @@ function Feed({
                 <article
                   ref={inboxMessage?.id === m.id ? openedElement : null}
                   className={
-                    'post chat-message ' + (m.by === me?.id ? 'own ' : '') + (inboxMessage?.id === m.id ? 'inbox-message' : '')
+                    'post chat-message ' + (grouped ? 'grouped ' : '') + (m.by === me?.id ? 'own ' : '') + (inboxMessage?.id === m.id ? 'inbox-message' : '')
                   }
                   key={m.id}
                 >
-                  <div className="row">
+                  {grouped ? <span className="sr-only">{person?.name || 'Member'} · {new Date(m.at).toLocaleTimeString()}</span> : <div className="row">
                     <button className="person-link row" disabled={!person} onClick={() => onProfile(person)}>
                       <PersonIcon person={person} state={presence[m.by]} />
                       <strong>{person?.name || 'Member'}</strong>
@@ -637,7 +640,7 @@ function Feed({
                     </small>
                     {m.editedAt && !m.deleted && <small>Edited</small>}
                     {m.pinned && <Pin size={13} />}
-                  </div>
+                  </div>}
                   {m.deleted ? (
                     <p className="deleted-post">Message deleted</p>
                   ) : (
