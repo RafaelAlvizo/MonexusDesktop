@@ -8,13 +8,16 @@ import {
   EyeOff,
   ExternalLink,
   Trash2,
-  Pencil,
   Phone,
   Video,
   CalendarPlus,
+  Ellipsis, SmilePlus, Smile, Sticker, CaseSensitive, ImagePlay, X,
 } from 'lucide-react';
 import { PeoplePicker } from './Sharing.jsx';
 import { PollForm, PollResult, Roster } from './ChatTools.jsx';
+import { EmojiPicker, MediaPicker, FormatBar, FormattedBody, MessageLine, quickReactions } from './ChatControls.jsx';
+import { shiftFormats, textChange, toggleFormat, trimChat } from '../chatFormatting.mjs';
+import { validChatLink } from '../../functions/core/chat.mjs';
 import AttachmentPreview from './AttachmentPreview.jsx';
 import React, { useEffect, useState, useRef } from 'react';
 import {
@@ -26,7 +29,6 @@ import {
   Pin,
   Reply,
   Paperclip,
-  Link2,
   Check as Tick,
   Minus,
   Clock3,
@@ -153,53 +155,6 @@ function ChannelSettings({ api, initial, members, onClose, saved }) {
     </Modal>
   );
 }
-function MessageBody({ message, members }) {
-  const labels = (message.mentions || [])
-    .map((id) => members.find((m) => m.id === id))
-    .filter(Boolean)
-    .map((m) => '@' + m.name)
-    .sort((a, b) => b.length - a.length);
-  const parts = [];
-  let offset = 0;
-  while (offset < message.body.length) {
-    const matches = labels
-      .map((label) => ({ label, at: message.body.indexOf(label, offset) }))
-      .filter((match) => match.at >= offset)
-      .sort((a, b) => a.at - b.at);
-    const next = matches[0];
-    if (!next) {
-      parts.push(message.body.slice(offset));
-      break;
-    }
-    parts.push(
-      message.body.slice(offset, next.at),
-      <mark key={next.at}>{next.label}</mark>,
-    );
-    offset = next.at + next.label.length;
-  }
-  return (
-    <p>
-      {parts.map((part, index) =>
-        typeof part === 'string'
-          ? part.split(/(https?:\/\/[^\s<>]+)/g).map((piece, i) =>
-              /^https?:\/\//.test(piece) ? (
-                <button
-                  key={index + '-' + i}
-                  className="inline-chat-link"
-                  onClick={() => openLink(piece)}
-                >
-                  {piece}
-                </button>
-              ) : (
-                piece
-              ),
-            )
-          : part,
-      )}
-    </p>
-  );
-}
-
 function PersonIcon({ person, state = 'Offline' }) {
   const Icon = { Online: Tick, Idle: Clock3, 'Do Not Disturb': Minus, 'In a meeting': Video }[state];
   return (
@@ -267,6 +222,16 @@ function Feed({
     [older, setOlder] = useState([]),
     [end, setEnd] = useState(false),
     [body, text] = useState(initialDraft?.body || ''),
+    [formats, setFormats] = useState(initialDraft?.formats || []),
+    [formatOpen, showFormat] = useState(!!initialDraft?.formats?.length),
+    [activeStyles, setActiveStyles] = useState([]),
+    [selection, setSelection] = useState([0, 0]),
+    [link, setLink] = useState(null),
+    [picker, setPicker] = useState(null),
+    [quick, setQuick] = useState(() => quickReactions(me.id)),
+    [artPicker, setArtPicker] = useState(''),
+    [previewUrl, setPreviewUrl] = useState(''),
+    [failedUpload, setFailedUpload] = useState(null),
     [tags, setTags] = useState(initialDraft?.tags || []),
     [caret, setCaret] = useState(-1),
     [choice, setChoice] = useState(0),
@@ -292,7 +257,18 @@ function Feed({
     composer.current?.focus();
 
   }, [ch.id]);
-  useEffect(() => { saveDraft?.({body, tags}); }, [body, tags]);
+  useEffect(() => { saveDraft?.({body, tags, formats}); }, [body, tags, formats]);
+  useEffect(() => {
+    const key = 'monexus.quickReactions.' + me.id;
+    const sync = e => { if (e.key === key) setQuick(quickReactions(me.id)); };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [me.id]);
+  useEffect(() => {
+    const url = file?.type.startsWith('image/') ? URL.createObjectURL(file) : '';
+    setPreviewUrl(url);
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [file]);
   const query =
     caret < 0 ? null : body.slice(0, caret).match(/(?:^|\s)@([^@\s]*)$/u);
   const candidates = query
@@ -304,15 +280,10 @@ function Feed({
         )
         .slice(0, 8)
     : [];
-  function editBody(next) {
-    let start = 0,
-      end = body.length,
-      tail = next.length;
-    while (start < end && start < tail && body[start] === next[start]) start++;
-    while (end > start && tail > start && body[end - 1] === next[tail - 1]) {
-      end--;
-      tail--;
-    }
+  function editBody(next, caretAfter, replacement) {
+    const change = replacement || textChange(body, next, caretAfter);
+    const { start, end, nextEnd: tail } = change;
+    setFormats(shiftFormats(formats, change, activeStyles));
     setTags(
       tags.flatMap((tag) =>
         tag.end <= start
@@ -333,11 +304,31 @@ function Feed({
     else typingWriter.current?.clear();
     setChoice(0);
   }
+  function selectRange(start, end = start) {
+    requestAnimationFrame(() => {
+      composer.current?.focus();
+      composer.current?.setSelectionRange(start, end);
+      setSelection([start,end]);
+    });
+  }
+  function insert(value, start = composer.current.selectionStart, end = composer.current.selectionEnd) {
+    const nextEnd = start + value.length;
+    editBody(body.slice(0,start) + value + body.slice(end), nextEnd, { start,end,nextEnd });
+    selectRange(nextEnd);
+  }
+  function format(kind) {
+    const { selectionStart: start, selectionEnd: end } = composer.current;
+    if (kind === 'link') { setLink({start, end, href: ''}); return; }
+    if (start === end) setActiveStyles(old => old.includes(kind) ? old.filter(k => k !== kind) : [...old,kind]);
+    else setFormats(toggleFormat(formats,start,end,kind));
+    selectRange(start,end);
+  }
   function tagPerson(person) {
     const start = caret - query[1].length - 1;
     const label = '@' + person.name;
     const next = body.slice(0, start) + label + ' ' + body.slice(caret);
     const delta = next.length - body.length;
+    setFormats(shiftFormats(formats,{ start, end: caret, nextEnd: start + label.length + 1 },activeStyles));
     setTags([
       ...tags.filter((t) => t.end <= start),
       { id: person.id, start, end: start + label.length },
@@ -369,25 +360,30 @@ function Feed({
   const latest = recent[recent.length - 1]?.id;
   const acknowledged = useRef('');
   useEffect(() => {
-    if (!latest || pinned) return;
+    if (!latest || pinned || historyState !== 'ready') return;
     let pending = false, live = true, retry;
     const acknowledge = () => {
       if (!live || document.hidden || !document.hasFocus() || pending || latest === acknowledged.current) return;
+      const el = stream.current;
+      if (!el || el.scrollHeight - el.scrollTop - el.clientHeight > 8) return;
       pending = true;
       api.command('channel.read', { channel: ch.id, id: latest })
         .then(() => { if (live) acknowledged.current = latest; })
         .catch(() => { if (live) retry = setTimeout(acknowledge, 5000); })
         .finally(() => { pending = false; });
     };
-    acknowledge();
+    const frame = requestAnimationFrame(acknowledge);
+    const el = stream.current;
+    el?.addEventListener('scroll', acknowledge);
     window.addEventListener('focus', acknowledge);
     document.addEventListener('visibilitychange', acknowledge);
     return () => {
-      live = false; clearTimeout(retry);
+      live = false; clearTimeout(retry); cancelAnimationFrame(frame);
+      el?.removeEventListener('scroll', acknowledge);
       window.removeEventListener('focus', acknowledge);
       document.removeEventListener('visibilitychange', acknowledge);
     };
-  }, [api, ch.id, latest, pinned]);
+  }, [api, ch.id, latest, pinned, historyState]);
   useEffect(() => {
     if (follow.current && stream.current)
       stream.current.scrollTop = stream.current.scrollHeight;
@@ -492,7 +488,7 @@ function Feed({
       await api.command('channel.post', {
         channel: ch.id,
         id: key,
-        body,
+        ...trimChat(body, formats),
         reply: reply?.id || '',
         mentions: [...new Set(tags.map((t) => t.id))],
         hasMedia: !!file,
@@ -502,15 +498,14 @@ function Feed({
       text((current) => (current === body ? '' : current));
       composer.current?.focus();
       setTags([]);
+      setFormats([]); setActiveStyles([]);
       setCaret(-1);
       to(null);
       if (file) {
-        await api.upload(
-          { kind: 'channel', container: ch.id, item: key },
-          file,
-          setProgress,
-        );
         attach(null);
+        const scope = { kind: 'channel', container: ch.id, item: key };
+        try { await api.upload(scope, file, setProgress); }
+        catch (error) { setFailedUpload({scope, file}); throw error; }
       }
     });
   const rosterMembers = members.filter(person => channelAllows(ch, person));
@@ -645,6 +640,24 @@ function Feed({
                     <p className="deleted-post">Message deleted</p>
                   ) : (
                     <>
+                      <MessageLine actions={<div className="post-actions" role="toolbar" aria-label="Message actions">
+                        {can('post') && <IconButton icon={Reply} label="Reply" onClick={() => { to(m); composer.current?.focus(); }}/>}
+                        {can('react') && <>
+                          {quick.map(emoji => <button className="quick-emoji" key={emoji} aria-label={'React ' + emoji}
+                            aria-pressed={!!m.reactions?.[emoji]?.[me.id]} onClick={() => command('react', { id: m.id, emoji })}>{emoji}</button>)}
+                          <IconButton icon={SmilePlus} label="More reactions" onClick={() => setPicker({ message: m.id })}/>
+                        </>}
+                        <IconButton icon={Ellipsis} label="More message actions" onClick={event => {
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          quickMenu({preventDefault: () => {}, clientX: rect.left, clientY: rect.bottom}, [
+                            {label: 'Message attachments', run: () => showMedia(media === m.id ? '' : m.id)},
+                            m.by === me.id && {label: 'Edit message', run: () => setEditing({
+                              id: m.id, body: m.body || '', formats: m.formats || [], rev: m.editRev || 0 })},
+                            can('pin') && {label: m.pinned ? 'Unpin' : 'Pin', run: () => command('pin', { id: m.id, value: !m.pinned })},
+                            (m.by === me.id || isAdmin(me)) && {label: 'Delete message for everyone', run: () => confirmDelete(m.id)},
+                          ]);
+                        }}/>
+                      </div>}>
                       {m.reply && (
                         <button
                           className="quoted"
@@ -665,7 +678,7 @@ function Feed({
                             'View replied-to message'}
                         </button>
                       )}
-                      {m.body && <MessageBody message={m} members={members} />}
+                      {m.body && <FormattedBody message={m} members={members} />}
                       {m.poll && (
                         <PollResult
                           poll={m.poll}
@@ -706,67 +719,15 @@ function Feed({
                           {u}
                         </button>
                       ))}
-                      <div className="post-actions">
-                        {['👍', '❤️', '🎉'].map((r) => (
-                          <button
-                            key={r}
-                            aria-label={'React ' + r}
-                            className={
-                              Object.keys(m.reactions?.[r] || {}).length
-                                ? 'has-reactions'
-                                : ''
-                            }
-                            disabled={!can('react')}
-                            onClick={() =>
-                              command('react', { id: m.id, emoji: r })
-                            }
-                          >
-                            {r}{' '}
-                            {Object.keys(m.reactions?.[r] || {}).length || ''}
-                          </button>
-                        ))}
-                        {can('post') && (
-                          <IconButton
-                            icon={Reply}
-                            label="Reply"
-                            onClick={() => to(m)}
-                          />
-                        )}
-                        <IconButton
-                          icon={Paperclip}
-                          label="Message attachments"
-                          onClick={() => showMedia(media === m.id ? '' : m.id)}
-                        />
-                        {(m.by === me.id || isAdmin(me)) && (
-                          <IconButton
-                            icon={Trash2}
-                            label="Delete message for everyone"
-                            onClick={() => confirmDelete(m.id)}
-                          />
-                        )}
-                        {m.by === me.id && (
-                          <IconButton
-                            icon={Pencil}
-                            label="Edit message"
-                            onClick={() =>
-                              setEditing({
-                                id: m.id,
-                                body: m.body || '',
-                                rev: m.editRev || 0,
-                              })
-                            }
-                          />
-                        )}
-                        {can('pin') && (
-                          <IconButton
-                            icon={Pin}
-                            label={m.pinned ? 'Unpin' : 'Pin'}
-                            onClick={() =>
-                              command('pin', { id: m.id, value: !m.pinned })
-                            }
-                          />
-                        )}
-                      </div>
+                      </MessageLine>
+                      {Object.entries(m.reactions || {}).some(([,users]) => Object.keys(users).length > 0) && (
+                        <div className="reaction-counts" aria-label="Message reactions">
+                          {Object.entries(m.reactions).filter(([,users]) => Object.keys(users).length > 0)
+                            .map(([emoji,users]) => <button key={emoji} disabled={!can('react')}
+                              title={Object.keys(users).map(id => members.find(person => person.id === id)?.name || 'Member').join(', ')}
+                              aria-pressed={!!users[me.id]} aria-label={emoji + ', ' + Object.keys(users).length + ' reactions'}
+                              onClick={() => command('react', { id: m.id, emoji })}>{emoji} {Object.keys(users).length}</button>)}
+                        </div>)}
                       {media === m.id && (
                         <Attachments
                           api={api}
@@ -819,6 +780,9 @@ function Feed({
               ))}
             </div>
           )}
+          {formatOpen && <FormatBar apply={format} pressed={kind => selection[0] === selection[1]
+            ? activeStyles.includes(kind)
+            : formats.some(m => m.kind === kind && m.start <= selection[0] && m.end >= selection[1])}/>}
           <textarea
             rows={2}
             aria-label="Message"
@@ -831,6 +795,9 @@ function Feed({
             }
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
+              if (formatOpen && (e.ctrlKey || e.metaKey) && ['b','i','u'].includes(e.key.toLowerCase())) {
+                e.preventDefault(); format({b:'bold',i:'italic',u:'underline'}[e.key.toLowerCase()]); return;
+              }
               if (candidates.length && !e.shiftKey) {
                 const index = choice % candidates.length;
                 if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
@@ -864,8 +831,10 @@ function Feed({
               }
             }}
             value={body}
+            maxLength={8000}
             readOnly={job.busy}
             onSelect={(e) => {
+              setSelection([e.currentTarget.selectionStart,e.currentTarget.selectionEnd]);
               if (
                 e.currentTarget.selectionStart === e.currentTarget.selectionEnd
               )
@@ -873,10 +842,18 @@ function Feed({
               else setCaret(-1);
             }}
             onChange={(e) => {
-              editBody(e.target.value);
+              editBody(e.target.value, e.target.selectionStart);
               setCaret(e.target.selectionStart);
             }}
           />
+          {formats.length > 0 && <div className="chat-format-preview" aria-label="Formatted preview">
+            <small>Preview</small><FormattedBody message={{body, formats, mentions: tags.map(t => t.id)}} members={members}/></div>}
+          {file && <div className="chat-file-draft">{previewUrl && <img src={previewUrl} alt=""/>}
+            <span>{file.name}</span><IconButton icon={X} label="Remove attachment" onClick={() => attach(null)} disabled={job.busy}/></div>}
+          {failedUpload && <div className="row"><small>Upload interrupted · {failedUpload.file.name}</small>
+            <Btn disabled={job.busy} onClick={() => job.run(async () => {
+              await api.upload(failedUpload.scope, failedUpload.file, setProgress); setFailedUpload(null);
+            })}>Retry upload</Btn></div>}
           <small role="status" className="typing-indicator">
             {typingNames.length
               ? typingNames.join(', ') +
@@ -884,10 +861,15 @@ function Feed({
               : ''}
           </small>
           <div className="row wrap composer-tools">
+            <IconButton icon={CaseSensitive} label="Formatting" aria-pressed={formatOpen}
+              onClick={() => { showFormat(!formatOpen); if (formatOpen) setActiveStyles([]); composer.current?.focus(); }}/>
+            <IconButton icon={Smile} label="Insert emoji" onClick={() => setPicker({ start: composer.current.selectionStart, end: composer.current.selectionEnd })}/>
+            <IconButton icon={Sticker} label="Stickers" onClick={() => setArtPicker('Stickers')}/>
+            <IconButton icon={ImagePlay} label="GIFs" onClick={() => setArtPicker('GIFs')}/>
             <Btn onClick={() => makePoll(true)}>Poll</Btn>
             <label className="btn compact">
               <Paperclip size={14} />
-              {file ? file.name : 'Attach'}
+              Attach
               <input
                 hidden
                 type="file"
@@ -906,6 +888,27 @@ function Feed({
           </div>
         </div>
       )}
+      {picker && <EmojiPicker quick={quick} reaction={!!picker.message} close={() => setPicker(null)}
+        onPick={emoji => picker.message ? command('react', {id: picker.message, emoji}) : insert(emoji,picker.start,picker.end)}
+        onSave={values => { localStorage.setItem('monexus.quickReactions.' + me.id, JSON.stringify(values)); setQuick(values); }}/>}
+      {artPicker && <MediaPicker initial={artPicker} select={attach} close={() => setArtPicker('')}/>}
+      {link && <Modal title="Insert link" onClose={() => setLink(null)}>
+        <form onSubmit={e => {
+          e.preventDefault();
+          const href = link.href.trim(), {start,end} = link;
+          if (!validChatLink(href)) return;
+          if (start === end) {
+            insert(href,start,end);
+          } else {
+            setFormats(toggleFormat(formats,start,end,'link',href));
+            selectRange(start,end);
+          }
+          setLink(null);
+        }}>
+          <div className="form-body"><Label name="Link address"><input type="url" required placeholder="https://"
+            value={link.href} onChange={e => setLink({...link,href:e.target.value})}/></Label></div>
+          <footer><Btn onClick={() => setLink(null)}>Cancel</Btn><button className="btn primary" disabled={!validChatLink(link.href.trim())}>Insert link</button></footer>
+        </form></Modal>}
       {roster && (
         <Roster
           members={rosterMembers}
@@ -938,7 +941,7 @@ function Feed({
                 maxLength={8000}
                 value={editing.body}
                 onChange={(e) =>
-                  setEditing({ ...editing, body: e.target.value })
+                  setEditing({ ...editing, body: e.target.value, formats: shiftFormats(editing.formats, textChange(editing.body, e.target.value, e.target.selectionStart)) })
                 }
               />
             </Label>
@@ -953,7 +956,7 @@ function Feed({
                 job.run(async () => {
                   await api.command('channel.edit', {
                     channel: ch.id,
-                    ...editing,
+                    ...editing, ...trimChat(editing.body, editing.formats),
                   });
                   setEditing(null);
                 })
@@ -1035,6 +1038,7 @@ function Feed({
   );
 }
 export default function Channels({
+  onUnread,
   meeting,
   api,
   me,
@@ -1137,6 +1141,9 @@ export default function Channels({
     [hiddenOpen, showHidden] = useState(false);
   const [activity, setActivity] = useState([]);
   useEffect(() => api.watchUnreadConversations(setActivity, e => { setActivity([]); tell(e); }), [api]);
+  useEffect(() => {
+    onUnread?.(activity.reduce((total, item) => total + (item.count || 1), 0));
+  }, [activity, onUnread]);
   const unknownChannels = [...new Set([...activity.map(a => a.channel), showing && selected])]
     .filter(id => id && !id.startsWith('pending_') && !list.some(c => c.id === id)).sort().join(',');
   useEffect(() => {

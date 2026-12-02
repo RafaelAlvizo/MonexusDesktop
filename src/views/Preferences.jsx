@@ -5,6 +5,7 @@ import {
 } from './ConnectionSettings.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { desktop } from '../native.mjs';
+import { messageSound, messageSounds, playMessageSound } from '../messageSound.mjs';
 import { ringtoneVolume, setRingtoneVolume, getMeetingRingtone, meetingRingtones, meetingSoundEnabled, ringMeeting, setMeetingRingtone, setMeetingSound } from '../meetingAudio.mjs';
 import { Btn, Label, Check, Tabs, ErrorText, useJob } from '../ui.jsx';
 import {
@@ -67,6 +68,7 @@ export default function Preferences({
     [ringtone, setRingtone] = useState(() => meetingSoundEnabled(me.id, 'ringtone')),
     [ringtoneChoice, chooseRingtone] = useState(() => getMeetingRingtone(me.id)),
     [ringVolume, setRingVolume] = useState(() => ringtoneVolume(me.id)),
+    [messageTone, chooseMessageTone] = useState(() => messageSound(me.id)),
     preview = useRef(null),
     job = useJob(),
     patch = (o) => set({ ...p, ...o });
@@ -77,6 +79,7 @@ export default function Preferences({
       setMeetingSound(me.id, 'ringtone', ringtone);
       setMeetingRingtone(me.id, ringtoneChoice);
       setRingtoneVolume(me.id, ringVolume);
+      localStorage.setItem('monexus.messageSound.' + me.id, messageTone);
       onPrefs(p);
       tell('Settings saved.');
     });
@@ -197,6 +200,14 @@ export default function Preferences({
           >
             Play notification sounds
           </Check>
+          <div className="row wrap">
+            <Label name="Message sound on this device">
+              <select value={messageTone} onChange={e => chooseMessageTone(e.target.value)}>
+                {messageSounds.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </Label>
+            <Btn onClick={() => { preview.current?.(); preview.current = playMessageSound(messageTone); }}>Preview message sound</Btn>
+          </div>
           {desktop && <Check checked={p.closedInvites !== false} onChange={e => patch({closedInvites:e.target.checked})}>
             Receive meeting invitations at Windows sign-in
           </Check>}

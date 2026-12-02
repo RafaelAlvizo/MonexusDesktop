@@ -93,6 +93,7 @@ internal class WorkspaceWindow : Form {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int TaskbarInit(IntPtr self);
     [UnmanagedFunctionPointer(CallingConvention.StdCall,CharSet=CharSet.Unicode)] delegate int SetOverlay(IntPtr self,IntPtr hwnd,IntPtr icon,[MarshalAs(UnmanagedType.LPWStr)]string description);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
+    [DllImport("winmm.dll", CharSet=CharSet.Unicode)] static extern bool PlaySound(string path, IntPtr module, uint flags);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
     static readonly uint TaskbarReady=RegisterWindowMessage("TaskbarButtonCreated");
     protected override void WndProc(ref Message message){base.WndProc(ref message);if(message.Msg==TaskbarReady && unread>0)SetBadge(unread);}
@@ -100,10 +101,14 @@ internal class WorkspaceWindow : Form {
         if(unread<=0)return null;
         using(var bitmap=new Bitmap(32,32))
         using(var g=Graphics.FromImage(bitmap))
-        using(var font=new Font("Segoe UI",unread>9?12:16,FontStyle.Bold,GraphicsUnit.Pixel))
+        using(var font=new Font("Segoe UI",unread>=100?14:21,FontStyle.Bold,GraphicsUnit.Pixel))
+        using(var red=new SolidBrush(Color.FromArgb(231,55,66)))
+        using(var shape=new System.Drawing.Drawing2D.GraphicsPath())
         using(var format=new StringFormat { Alignment=StringAlignment.Center, LineAlignment=StringAlignment.Center }) {
             g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.FillEllipse(Brushes.Firebrick,0,0,31,31);
+            shape.AddArc(0,1,11,11,180,90);shape.AddArc(20,1,11,11,270,90);
+            shape.AddArc(20,20,11,11,0,90);shape.AddArc(0,20,11,11,90,90);shape.CloseFigure();
+            g.FillPath(red,shape);
             g.DrawString(unread>=100?"99+":unread.ToString(),font,Brushes.White,new RectangleF(0,0,32,32),format);
             IntPtr handle=bitmap.GetHicon();
             try { using(var tmp=Icon.FromHandle(handle))return (Icon)tmp.Clone(); }
@@ -633,9 +638,14 @@ internal class WorkspaceWindow : Form {
                         string signal=msg.ContainsKey("signal") ? Convert.ToString(msg["signal"]) : "";
                         string launch=msg.ContainsKey("account") ? "monexus-workspace:notice/"+msg["account"]+"/"+signal : "";
                         if(!NoticeAddress.IsMatch(launch))launch="monexus-workspace:open";
+                        if(sound && msg.ContainsKey("channel") && !String.IsNullOrEmpty(Convert.ToString(msg["channel"]))) {
+                            string tone=msg.ContainsKey("messageTone") ? Convert.ToString(msg["messageTone"]) : "dew";
+                            if(Array.IndexOf(new[]{"dew","marimba","glass","bloom","tap","orbit"},tone)<0)tone="dew";
+                            PlaySound(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"web","chat-sounds",tone+".wav"),IntPtr.Zero,0x20003);
+                            sound=false;
+                        }
                         if(banner && msg.ContainsKey("channel") && !String.IsNullOrEmpty(Convert.ToString(msg["channel"]))) {
                             ShowChatAlert(core,Convert.ToString(msg["account"]),signal,title,body,Convert.ToString(msg["conversation"]));
-                            if(sound)System.Media.SystemSounds.Asterisk.Play();
                         } else if(banner && (!Visible || WindowState==FormWindowState.Minimized || GetForegroundWindow()!=Handle)){
                             try { Banner(title,body,sound,launch); core.PostWebMessageAsJson("{\"kind\":\"notification_delivery\",\"method\":\"windows\",\"accepted\":true}"); }
                             catch (Exception error) {

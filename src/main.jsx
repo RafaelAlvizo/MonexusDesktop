@@ -33,6 +33,7 @@ import { releaseVersion, releaseSections } from './releaseNotes.mjs';
 
 import { QuickActions, useNavigationOrder } from './Navigation.jsx';
 import { desktop, nativeAction } from './native.mjs';
+import { messageSound, playMessageSound } from './messageSound.mjs';
 import { presentationPrivate, usePresentationPrivacy } from './sharePrivacy.mjs';
 import { defaultPrefs, isAdmin, deliveryAudience } from '../functions/core/model.mjs';
 import {
@@ -207,6 +208,7 @@ function App({ showRelease }) {
   };
   const navigateOrder = useNavigationOrder(api, tell);
   const [contributions, setContributions] = useState({}),
+    [conversationUnread, setConversationUnread] = useState(0),
     [unread, setUnread] = useState(0), [policy, setPolicy] = useState(null), [policyError, setPolicyError] = useState('');
   useEffect(() => api?.watchContributions(setContributions, tell), [api]);
   useEffect(() => {
@@ -215,8 +217,9 @@ function App({ showRelease }) {
     return api?.watchUnread(setUnread, tell);
   }, [api]);
   useEffect(() => {
-    if (!detached) nativeAction('unread_badge', { count: unread });
-  }, [unread]);
+    if (!detached) nativeAction('unread_badge', { count: unread + conversationUnread });
+  }, [unread, conversationUnread]);
+  useEffect(() => { setConversationUnread(0); }, [api]);
   const connect = (next) => {
     restore.current++;
     localStorage.setItem('monexus.live', '1');
@@ -376,6 +379,7 @@ function App({ showRelease }) {
             body: e.body,
             banner: !!e.banner && p.banners,
             sound: !!e.sound && p.sound, account: api.uid, signal: e.id,
+            messageTone: messageSound(api.uid),
             channel:e.message ? e.channel : '', conversation:e.conversation || '',
           });
           return;
@@ -385,6 +389,7 @@ function App({ showRelease }) {
           else tell({kind:'workspace_banner',title:e.title,body:e.body,signal:e.id});
         }
         if (e.sound && p.sound) {
+          if (e.message && e.channel) { playMessageSound(messageSound(api.uid)); return; }
           try {
             const ctx = new AudioContext(),
               osc = ctx.createOscillator(),
@@ -748,6 +753,7 @@ function App({ showRelease }) {
             key={api.uid}
             {...shared}
             onDirectory={setDashboardChannels} onVisit={visit}
+            onUnread={setConversationUnread}
             showing={view === 'channels'}
             meeting={(ch, mode) => requestMeeting({ ch, mode })}
             selected={channelId}

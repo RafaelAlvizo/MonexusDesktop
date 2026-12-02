@@ -11,6 +11,29 @@ import {
   figmaEmbed,cleanAcl,mayContribute,
 } from '../functions/core/model.mjs';
 import { subscribeWithFallback } from '../src/realtime.mjs';
+import { conversationProgress, validFormat } from '../functions/core/chat.mjs';
+import { shiftFormats, textChange, toggleFormat, trimChat } from '../src/chatFormatting.mjs';
+
+test('read receipts retain concurrent and out-of-order messages until their position is opened', () => {
+  let state = { latest: '02', unread: true };
+  for (const received of ['04', '03', '03']) state = conversationProgress(state, { received });
+  assert.deepEqual(state.unreadPositions, ['02', '03', '04']);
+  state = conversationProgress(state, { readThrough: '03' });
+  assert.deepEqual(state.unreadPositions, ['04']);
+  assert.equal(conversationProgress(state, { readThrough: '04' }).unread, false);
+  const readFirst = conversationProgress({}, { readThrough: '05' });
+  assert.equal(conversationProgress(readFirst, { received: '05' }).unread, false);
+});
+
+test('chat formatting survives typing, trimming and partial removal', () => {
+  const initial = [{start:2,end:6,kind:'bold'}];
+  const change = textChange('  team', '  steam', 3);
+  const moved = shiftFormats(initial, change);
+  assert.deepEqual(trimChat('  steam', moved), {body:'steam', formats:[{start:1,end:5,kind:'bold'}]});
+  assert.deepEqual(toggleFormat(initial,3,5,'bold'), [{start:2,end:3,kind:'bold'},{start:5,end:6,kind:'bold'}]);
+  assert.deepEqual(textChange('aaa','aaaa',1), { start:0,end:0,nextEnd:1 });
+  assert.equal(validFormat({start:0,end:2,kind:'link',href:'data:text/plain,hello'}, 2),false);
+});
 
 test('a running session is online even with an old Offline preference; disconnected leases expire', () => {
   const now = 800000;

@@ -14,6 +14,12 @@
 !/src/models/
 !/src/models/selfie_segmenter_landscape.tflite
 !/src/models/LICENSE.txt
+!/public/
+!/public/chat-media/
+!/public/chat-media/*.png
+!/public/chat-media/*.gif
+!/public/chat-sounds/
+!/public/chat-sounds/*.wav
 !/src/views/
 !/src/views/*.jsx
 !/desktop/
@@ -26,6 +32,7 @@
 !/functions/
 !/functions/core/
 !/functions/core/model.mjs
+!/functions/core/chat.mjs
 !/tools/
 !/tools/build-windows.ps1
 !/tools/prepare-speech.mjs
