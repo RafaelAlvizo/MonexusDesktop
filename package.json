@@ -1,6 +1,6 @@
 {
   "name": "monexus-workspace",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,7 @@
     "build": "vite build",
     "installer": "npm run build && powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-windows.ps1",
     "test": "node --test tests/*.test.mjs",
+    "test:mcp": "node --test tests/mcp-formats.mjs && node tests/mcp-http.cjs",
     "predev": "node tools/prepare-speech.mjs",
     "prebuild": "node tools/prepare-speech.mjs"
   },

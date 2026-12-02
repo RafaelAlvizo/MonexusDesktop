@@ -67,6 +67,8 @@ const tokenPermissions = {
 };
 export function AssistantConnection({ api }) {
   const [lifetime, setLifetime] = useState(''), [permission, setPermission] = useState('');
+  const [restricted,setRestricted]=useState(false), [selected,setSelected]=useState([]);
+  const tokenAreas=['chat','files','meetings','team','eod','figma','webhooks','boards','notes','library','whiteboards','settings'];
   const [token, setToken] = useState(''), [reveal, setReveal] = useState(false);
   const job = useJob(), status = useLoad(() => api.command('mcp.status'), [api]);
   const current = status.data;
@@ -88,16 +90,28 @@ export function AssistantConnection({ api }) {
           </select>
         </Label>
         <Label name="Token permissions">
-          <select value={permission} onChange={e=>setPermission(e.target.value)} disabled={job.busy}>
+          <select value={permission} onChange={e=>{setPermission(e.target.value);setSelected([]);}} disabled={job.busy}>
             <option value="" disabled>Choose permissions…</option>
             {Object.entries(tokenPermissions).map(([key,choice])=><option key={key} value={key}>{choice.label}</option>)}
           </select>
         </Label>
       </div>
-      {permission && <small>{tokenPermissions[permission].detail}</small>}
-      <small>All permission levels can look up workspace members by name or ID. Generating a new token revokes your previous token.</small>
+      {permission && <small>{restricted ? 'Only the selected permissions will be available to this assistant.' : tokenPermissions[permission].detail}</small>}
+      {permission && <div>
+        <label><input type="checkbox" checked={restricted} disabled={job.busy} onChange={e=>setRestricted(e.target.checked)} /> Limit access by area</label>
+        {restricted && <div className="form-grid">{tokenAreas.map(area=><fieldset key={area}>
+          <legend>{area==='eod'?'EOD':area[0].toUpperCase()+area.slice(1)}</legend>
+          {(permission==='read'?['read']:['read','write']).map(mode=>{
+            const scope=area+'.'+mode;
+            return <label key={scope}><input type="checkbox" checked={selected.includes(scope)} disabled={job.busy}
+              onChange={e=>setSelected(old=>e.target.checked?[...old,scope]:old.filter(s=>s!==scope))} /> {mode==='read'?'Read':'Write'}</label>;
+          })}
+        </fieldset>)}</div>}
+      </div>}
+      <small>Unrestricted tokens at all permission levels can look up workspace members by name or ID. Generating a new token revokes your previous token.</small>
       {active && <p role="status">{currentPermission === 'full' && !current.workspaceControl ? 'Legacy full access' : tokenPermissions[currentPermission]?.label} token
         {current.lifetime === 'permanent' ? ' · No expiration.' : ' · Expires ' + new Date(current.expires).toLocaleDateString() + '.'}</p>}
+      {active && current.scopes?.length > 0 && <small>Allowed scopes · {current.scopes.join(', ')}</small>}
       {active && currentPermission === 'full' && !current.workspaceControl && <small>Choose Full access and generate a replacement to enable messaging, meetings, and workspace administration.</small>}
       {token && <div className="stack">
         <Label name="Personal access token">
@@ -109,8 +123,8 @@ export function AssistantConnection({ api }) {
         </div>
       </div>}
       <div className="row">
-        <Btn kind="primary" disabled={job.busy || !lifetime || !permission} onClick={()=>job.run(async ()=>{
-          const result = await api.command('mcp.create',{lifetime,permission,workspaceControl:permission === 'full'});
+        <Btn kind="primary" disabled={job.busy || !lifetime || !permission || (restricted && !selected.length)} onClick={()=>job.run(async ()=>{
+          const result = await api.command('mcp.create',{lifetime,permission,workspaceControl:permission === 'full',...(restricted?{scopes:selected}:{})});
           setReveal(false); setToken(result.token); status.refresh();
         })}>Generate token</Btn>
         {(token || active) && <Btn disabled={job.busy} onClick={()=>job.run(async ()=>{

@@ -52,3 +52,7 @@
 !/plugins/RobotFrames.png
 !/public/buddy/
 !/public/buddy/robot.png
+
+!/public/mcp-manifest.json
+!/tests/mcp-http.cjs
+!/tests/mcp-formats.mjs

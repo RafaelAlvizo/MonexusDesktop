@@ -1,0 +1,434 @@
+const assert = require('node:assert/strict'),
+  path = require('node:path');
+const deps = require('node:module').createRequire(
+  path.resolve('functions/package.json'),
+);
+Object.assign(process.env, {
+  GCLOUD_PROJECT: 'demo-monexus',
+  FIREBASE_DATABASE_EMULATOR_HOST: '127.0.0.1:9000',
+  FIREBASE_STORAGE_EMULATOR_HOST: '127.0.0.1:9199',
+  FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
+  FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
+  NO_PROXY: 'localhost,127.0.0.1',
+});
+const app = deps('firebase-admin/app').initializeApp({
+  projectId: 'demo-monexus',
+});
+const fs = deps('firebase-admin/firestore').getFirestore(app),
+  auth = deps('firebase-admin/auth').getAuth(app);
+const base = 'http://127.0.0.1:5001/demo-monexus/us-central1/',
+  issued = {};
+const post = (url, data, token) =>
+  fetch(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    },
+    body: JSON.stringify(data),
+  });
+async function setup(role) {
+  const uid = role + Date.now(),
+    email = uid + '@test.invalid',
+    password = 'local-emulator-pass';
+  await auth.createUser({ uid, email, password, emailVerified: true });
+  await fs
+    .doc('members/' + uid)
+    .set({ id: uid, name: role, role, active: true });
+  const res = await post(
+    'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=local',
+    { email, password, returnSecureToken: true },
+  );
+  issued[uid] = (await res.json()).idToken;
+  return uid;
+}
+async function command(uid, action, p = {}) {
+  const res = await post(
+    base + 'workspace',
+    { data: { action, p } },
+    issued[uid],
+  );
+  const obj = await res.json();
+  if (!res.ok) throw Error(obj.error?.message);
+  return obj.result;
+}
+const rpc = (token, method, params) =>
+  post(base + 'assistantMcp', { jsonrpc: '2.0', id: 1, method, params }, token);
+async function tools(token) {
+  const res = await rpc(token, 'tools/list');
+  assert.equal(res.status, 200);
+  return (await res.json()).result.tools.map((x) => x.name);
+}
+async function call(token, name, args) {
+  const res = await rpc(token, 'tools/call', { name, arguments: args });
+  assert.equal(res.status, 200, name + ' HTTP ' + res.status);
+  return (await res.json()).result;
+}
+async function check() {
+  const rtdb = deps('firebase-admin/database').getDatabaseWithUrl(
+    'http://127.0.0.1:9000/?ns=demo-monexus-default-rtdb',
+    app,
+  );
+  const owner = await setup('owner'),
+    member = await setup('member'),
+    outside = await setup('member');
+  for (const uid of [owner, member, outside]) {
+    await fs
+      .doc('members/' + uid)
+      .update({
+        email: uid + '@test.invalid',
+        name: uid === owner ? 'Rafa Fixture' : 'Teammate Fixture',
+      });
+    await rtdb
+      .ref('directory/' + uid)
+      .set({ active: true, role: uid === owner ? 'owner' : 'member' });
+  }
+  const grant = async (uid, scopes) =>
+    (
+      await command(uid, 'mcp.create', {
+        permission: 'full',
+        lifetime: 'temporary',
+        workspaceControl: true,
+        ...(scopes && { scopes }),
+      })
+    ).token;
+  const t = await grant(owner),
+    m = await grant(member),
+    o = await grant(outside);
+  const seen = new Set();
+  const use = async (token, name, args = {}) => {
+    const result = await call(token, name, args);
+    assert.ok(
+      !result.isError,
+      name + ': ' + result.content[0].text?.slice(0, 180),
+    );
+    seen.add(name);
+    return JSON.parse(result.content[0].text);
+  };
+  const denied = async (token, name, p) =>
+    assert.equal((await call(token, name, p)).isError, true, name);
+  const dir = await use(t, 'list_members', { query: 'Teammate Fixture' });
+  assert.ok(
+    dir.items.some((x) => x.id === member && x.name === 'Teammate Fixture'),
+  );
+  for (const url of ['list_members', 'assistantMcp/list_members']) {
+    const resp = await fetch(base + url + '?query=' + owner, {
+      headers: { Authorization: 'Bearer ' + t },
+    });
+    assert.equal(resp.status, 200);
+    assert.equal(
+      JSON.parse((await resp.json()).result.content[0].text).items[0].id,
+      owner,
+    );
+  }
+  assert.equal((await use(t, 'get_member', { id: member })).role, 'member');
+  const key = 'msg_' + Date.now(),
+    { channel } = await use(t, 'send_message', {
+      recipient: member,
+      id: key,
+      body: 'Root hello',
+      mentions: [member],
+    });
+  const reply = await use(m, 'send_message', {
+    channel,
+    body: 'Reply fixture',
+    reply: key,
+  });
+  await use(t, 'send_message', {
+    channel,
+    body: 'Nested hello',
+    reply: reply.id,
+  });
+  const first = await use(t, 'read_messages', { channel, since: 0, limit: 1 }),
+    next = await use(t, 'read_messages', {
+      channel,
+      limit: 1,
+      since: 0,
+      cursor: first.next,
+    });
+  assert.notEqual(first.items[0].id, next.items[0].id);
+  const root = (await use(t, 'read_messages', { channel })).items.find(
+    (x) => x.id === key,
+  );
+  assert.equal(root.author.name, 'Rafa Fixture');
+  assert.equal(root.mentions[0].id, member);
+  assert.equal(root.sent_by_assistant, true);
+  assert.equal(
+    (await use(t, 'read_thread', { channel, root: key })).items.length,
+    3,
+  );
+  assert.equal(
+    (await use(t, 'search_messages', { channel, query: 'HELLO' })).items.length,
+    2,
+  );
+  assert.ok(
+    (await use(m, 'list_mentions', { channel })).items.some(
+      (x) => x.id === key,
+    ),
+  );
+  await fs
+    .doc('members/' + member + '/conversationActivity/' + channel)
+    .set({
+      unread: true,
+      latest: '999999999999999_z',
+      unreadPositions: [String(root.at).padStart(15, '0') + '_' + key],
+    });
+  assert.equal(
+    (await use(m, 'list_conversations')).items.find((c) => c.id === channel)
+      .unread_count,
+    1,
+  );
+  assert.ok(
+    (await use(m, 'list_unread', { channel })).items.some((x) => x.id === key),
+  );
+  await use(m, 'mark_read', { channel, id: key });
+  await use(t, 'edit_message', {
+    channel,
+    id: key,
+    rev: 0,
+    body: 'Updated root',
+  });
+  await denied(t, 'edit_message', { channel, id: key, rev: 0, body: 'Stale' });
+  await denied(t, 'delete_message', { channel, id: reply.id, rev: 0 });
+  for (let i = 0; i < 2; i++)
+    await use(m, 'add_reaction', { channel, id: key, emoji: '👍' });
+  const reacted = (await use(t, 'read_messages', { channel })).items.find(
+    (x) => x.id === key,
+  );
+  assert.equal(reacted.reactions['👍'][member], true);
+  await denied(o, 'read_messages', { channel });
+  const mime = 'text/markdown',
+    bytes = Buffer.from('# Attached fixture'),
+    fid = 'file_' + Date.now(),
+    scope = { kind: 'channel', container: channel, item: key };
+  const up = await command(owner, 'file.uploadSession', {
+    id: fid,
+    scope,
+    name: 'fixture.md',
+    size: bytes.length,
+    mime,
+  });
+  assert.ok(
+    (
+      await fetch(up.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': mime },
+        body: bytes,
+      })
+    ).ok,
+  );
+  await command(owner, 'file.finish', { id: fid });
+  assert.equal(
+    (await use(m, 'get_attachment', { id: fid })).text,
+    bytes.toString(),
+  );
+  await denied(o, 'get_attachment', { id: fid });
+  assert.ok(
+    (await use(t, 'read_messages', { channel })).items
+      .find((x) => x.id === key)
+      .attachments.some((a) => a.id === fid),
+  );
+  const testBucket = deps('firebase-admin/storage')
+      .getStorage(app)
+      .bucket('demo-monexus.firebasestorage.app'),
+    board = 'board_' + Date.now(),
+    note = 'note_' + Date.now(),
+    drive = 'drive_' + Date.now();
+  const scopes = [
+    { kind: 'ticket', container: board, item: 'ticket' },
+    { kind: 'note', container: owner, item: note },
+    { kind: 'library', container: 'library', item: drive },
+  ];
+  await fs
+    .doc('boards/' + board)
+    .set({
+      id: board,
+      name: 'Fixture',
+      columns: [],
+      features: { media: true },
+      members: { [member]: 'member' },
+    });
+  await fs
+    .doc('boards/' + board + '/tickets/ticket')
+    .set({ id: 'ticket', column: 'todo', rev: 1 });
+  await fs
+    .doc('notes/' + note)
+    .set({
+      id: note,
+      owner,
+      shared: [member],
+      rich: '<img data-note-image="note_' + fid + '">',
+    });
+  await fs
+    .doc('library/' + drive)
+    .set({
+      id: drive,
+      area: 'drive',
+      kind: 'file',
+      by: owner,
+      ready: true,
+      independent: true,
+      folder: '',
+      acl: { users: [member] },
+    });
+  for (const attachmentScope of scopes) {
+    const id = attachmentScope.kind + '_' + fid;
+    await fs
+      .doc('files/' + id)
+      .set({
+        id,
+        scope: attachmentScope,
+        state: 'ready',
+        owner,
+        name: 'test.md',
+        mime,
+        size: bytes.length,
+      });
+    await testBucket.file('private/' + id).save(bytes, { resumable: false });
+    assert.equal(
+      (await use(m, 'get_attachment', { id })).text,
+      bytes.toString(),
+    );
+    await denied(o, 'get_attachment', { id });
+  }
+  await denied(t, 'delete_message', { channel, id: key, rev: 0 });
+  await use(t, 'delete_message', { channel, id: key, rev: 1 });
+  const room = await use(t, 'create_meeting', {
+    title: 'Fixture meeting',
+    agenda: 'Agenda',
+    notes: 'Notes',
+    invited: [member],
+  });
+  assert.ok(
+    (await use(m, 'list_meetings')).items.some(
+      (x) => x.id === room.id && x.agenda === 'Agenda',
+    ),
+  );
+  assert.equal((await use(m, 'get_meeting', { id: room.id })).notes, 'Notes');
+  const run = 'run_' + Date.now();
+  await fs
+    .doc('transcriptions/' + run)
+    .set({
+      id: run,
+      room: room.id,
+      title: room.title,
+      recipients: [owner],
+      startedAt: 1,
+      stoppedAt: 2,
+    });
+  await fs
+    .doc('transcriptions/' + run + '/lines/one')
+    .set({ id: 'one', name: 'Rafa', at: 1, text: 'Transcript fixture' });
+  assert.equal(
+    (await use(t, 'get_meeting', { id: room.id })).transcripts[0].lines[0].text,
+    'Transcript fixture',
+  );
+  assert.ok(
+    (await use(t, 'list_meetings', { include_transcripts: true })).items.find(
+      (r) => r.id === room.id,
+    ).transcripts[0].lines.length,
+  );
+  assert.deepEqual(
+    (await use(m, 'get_meeting', { id: room.id })).transcripts,
+    [],
+  );
+  await denied(o, 'get_meeting', { id: room.id });
+  const update = await use(t, 'update_meeting', {
+    id: room.id,
+    rev: 0,
+    notes: 'Revised notes',
+  });
+  assert.equal(update.rev, 1);
+  await denied(m, 'update_meeting', {
+    id: room.id,
+    rev: 1,
+    title: 'Wrong user',
+  });
+  await denied(t, 'cancel_meeting', { id: room.id, rev: 0 });
+  assert.ok(
+    (await use(t, 'cancel_meeting', { id: room.id, rev: 1 })).cancelled,
+  );
+  const day = '2025-01-01';
+  await command(member, 'eod.save', { day, body: 'EOD fixture', rev: 0 });
+  assert.ok(
+    (await use(t, 'list_eod_reports', { day })).items.some(
+      (x) => x.id === member,
+    ),
+  );
+  assert.equal(
+    (await use(t, 'get_eod_report', { day, member })).body,
+    'EOD fixture',
+  );
+  await denied(o, 'get_eod_report', { day, member });
+  const fig = 'fig_' + Date.now();
+  await command(owner, 'figma.save', {
+    id: fig,
+    name: 'Fixture board',
+    url: 'https://www.figma.com/board/abc123456789/Fixture',
+    rev: 0,
+  });
+  assert.ok(
+    (await use(t, 'list_figma_projects', { kind: 'board' })).items.some(
+      (x) => x.id === fig,
+    ),
+  );
+  assert.match(
+    (await use(t, 'get_figma_board', { id: fig })).original_url,
+    /figma.com\/board/,
+  );
+  await denied(t, 'register_webhook', {
+    url: 'https://127.0.0.1/',
+    events: ['message.created'],
+  });
+  const hook = await use(t, 'register_webhook', {
+    url: 'https://example.com/monexus-test',
+    events: ['eod.submitted'],
+  });
+  assert.ok(hook.secret);
+  const hooks = await use(t, 'list_webhooks');
+  assert.ok(hooks.items.some((h) => h.id === hook.id && !h.secret));
+  await denied(o, 'delete_webhook', { id: hook.id, rev: 1 });
+  const { dispatch } = await import('../functions/mcp/webhooks.mjs');
+  const event = {
+    time: new Date(Date.now() + 1000).toISOString(),
+    id: 'test_' + Date.now(),
+    params: { day, member },
+    data: { after: { data: () => ({ rev: 1 }) } },
+  };
+  let deliveries = 0;
+  for (let i = 0; i < 2; i++)
+    await dispatch('eod', event, async (h, e) => {
+      assert.equal(h.id, hook.id);
+      assert.equal(e.type, 'eod.submitted');
+      deliveries++;
+    });
+  assert.equal(deliveries, 1);
+  await use(t, 'delete_webhook', { id: hook.id, rev: 1 });
+  const read = await grant(owner, ['chat.read', 'team.read']);
+  assert.ok(!(await tools(read)).includes('send_message'));
+  await denied(read, 'send_message', { channel, body: 'Denied' });
+  assert.ok(
+    (await use(read, 'list_workspace_actions', { area: 'channel' })).every(
+      (a) => a.action !== 'channel.post',
+    ),
+  );
+  await use(read, 'workspace_action', { action: 'channel.list' });
+  await denied(read, 'workspace_action', { action: 'channel.post' });
+  await denied(read, 'read_messages', { channel, unknown: true });
+  await fs
+    .doc('mcpRate/' + owner)
+    .set({ minute: Math.floor(Date.now() / 60000), count: 120 });
+  assert.equal((await rpc(read, 'ping')).status, 429);
+  await command(owner, 'mcp.revoke');
+  assert.equal((await rpc(read, 'ping')).status, 401);
+  const { extended } = await import('../functions/mcp/catalog.mjs');
+  assert.ok(extended.every((e) => seen.has(e.tool.name)));
+  console.log('PASS HTTP tools: ' + [...seen].sort().join(', '));
+}
+check().then(
+  () => process.exit(0),
+  (err) => {
+    console.error(err.message, err.stack.split('\n').slice(1, 4).join('\n'));
+    process.exit(1);
+  },
+);

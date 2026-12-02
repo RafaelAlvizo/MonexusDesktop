@@ -1,0 +1,1855 @@
+{
+  "name": "Monexus Workspace",
+  "version": "1.1",
+  "transport": "streamable-http",
+  "endpoint": "https://us-central1-monexus-main-db.cloudfunctions.net/assistantMcp",
+  "authentication": "Bearer personal access token",
+  "directoryAlias": "https://us-central1-monexus-main-db.cloudfunctions.net/list_members",
+  "scopes": [
+    "chat.read",
+    "chat.write",
+    "files.read",
+    "files.write",
+    "meetings.read",
+    "meetings.write",
+    "team.read",
+    "team.write",
+    "eod.read",
+    "eod.write",
+    "figma.read",
+    "figma.write",
+    "webhooks.read",
+    "webhooks.write",
+    "boards.read",
+    "boards.write",
+    "notes.read",
+    "notes.write",
+    "library.read",
+    "library.write",
+    "whiteboards.read",
+    "whiteboards.write",
+    "settings.read",
+    "settings.write"
+  ],
+  "workspaceActions": {
+    "board.create": "boards.write",
+    "board.save": "boards.write",
+    "board.delete": "boards.write",
+    "ticket.save": "boards.write",
+    "ticket.delete": "boards.write",
+    "ticket.detail": "boards.read",
+    "ticket.lookup": "boards.read",
+    "ticket.comments": "boards.read",
+    "ticket.history": "boards.read",
+    "ticket.comment": "boards.write",
+    "ideas.list": "boards.read",
+    "ideas.add": "boards.write",
+    "ideas.remove": "boards.write",
+    "canvas.list": "whiteboards.read",
+    "canvas.get": "whiteboards.read",
+    "canvas.save": "whiteboards.write",
+    "canvas.patch": "whiteboards.write",
+    "canvas.access": "whiteboards.write",
+    "channel.list": "chat.read",
+    "channel.direct": "chat.write",
+    "channel.save": "chat.write",
+    "channel.history": "chat.read",
+    "channel.message": "chat.read",
+    "channel.older": "chat.read",
+    "channel.read": "chat.write",
+    "channel.post": "chat.write",
+    "channel.edit": "chat.write",
+    "channel.delete": "chat.write",
+    "channel.react": "chat.write",
+    "channel.pin": "chat.write",
+    "channel.vote": "chat.write",
+    "channel.clear": "chat.write",
+    "meeting.create": "meetings.write",
+    "meeting.join": "meetings.write",
+    "meeting.end": "meetings.write",
+    "meeting.leave": "meetings.write",
+    "meeting.policy": "meetings.write",
+    "meeting.decline": "meetings.write",
+    "meeting.pulse": "meetings.write",
+    "meeting.admit": "meetings.write",
+    "meeting.invite": "meetings.write",
+    "meeting.moderate": "meetings.write",
+    "meeting.recording": "meetings.write",
+    "meeting.whiteboard": "meetings.write",
+    "meeting.ice": "meetings.write",
+    "meeting.signal": "meetings.write",
+    "meeting.participants": "meetings.read",
+    "member.save": "team.write",
+    "roles.list": "team.read",
+    "roles.save": "team.write",
+    "contributions.get": "settings.read",
+    "contributions.set": "settings.write",
+    "policy.get": "settings.read",
+    "policy.set": "settings.write",
+    "settings.get": "settings.read",
+    "profile.save": "settings.write",
+    "limits.get": "settings.read",
+    "limits.save": "settings.write",
+    "conversations.order": "chat.read",
+    "conversations.arrange": "chat.write",
+    "conversations.visibility": "chat.write",
+    "dashboard.save": "settings.write",
+    "dashboard.visit": "settings.write",
+    "notes.list": "notes.read",
+    "notes.save": "notes.write",
+    "notes.delete": "notes.write",
+    "notes.projects": "notes.read",
+    "notes.project.create": "notes.write",
+    "notes.project.delete": "notes.write",
+    "library.list": "library.read",
+    "library.save": "library.write",
+    "library.access": "library.write",
+    "library.remove": "library.write",
+    "library.share": "library.write",
+    "library.shared": "library.read",
+    "file.list": "files.read",
+    "file.start": "files.write",
+    "file.finish": "files.write",
+    "file.uploadSession": "files.write",
+    "file.read": "files.read",
+    "inbox.list": "settings.read",
+    "inbox.read": "settings.write",
+    "inbox.readAll": "settings.write",
+    "notification.detail": "settings.read",
+    "presence.list": "team.read",
+    "presence.pulse": "team.write",
+    "presence.end": "team.write",
+    "figma.list": "figma.read",
+    "figma.save": "figma.write",
+    "figma.remove": "figma.write",
+    "repositories.connection": "settings.read",
+    "repositories.events": "settings.write",
+    "repositories.get": "settings.read",
+    "repositories.save": "settings.write",
+    "links.list": "settings.read",
+    "links.save": "settings.write",
+    "links.remove": "settings.write",
+    "eod.settings": "eod.read",
+    "eod.configure": "eod.write",
+    "eod.status": "eod.read",
+    "eod.own": "eod.read",
+    "eod.day": "eod.read",
+    "eod.history": "eod.read",
+    "eod.save": "eod.write",
+    "transcript.file": "meetings.read",
+    "transcript.finish": "meetings.write",
+    "transcript.start": "meetings.write",
+    "transcript.stop": "meetings.write",
+    "transcript.relay": "meetings.write",
+    "transcript.begin": "meetings.write"
+  },
+  "rateLimit": {
+    "requests": 120,
+    "windowSeconds": 60
+  },
+  "pagination": "Pass next as cursor; since is inclusive Unix milliseconds.",
+  "webhooks": {
+    "headers": [
+      "X-Monexus-Event",
+      "X-Monexus-Delivery",
+      "X-Monexus-Timestamp",
+      "X-Monexus-Signature"
+    ],
+    "signature": "sha256=hex(HMAC-SHA256(secret, timestamp + \".\" + raw_request_body))",
+    "delivery": "At least once. Deduplicate by X-Monexus-Delivery, validate the HMAC and reject stale timestamps.",
+    "retryWindowSeconds": 86400
+  },
+  "tools": [
+    {
+      "name": "list_boards",
+      "description": "List boards available to you.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "scope": "boards.read"
+    },
+    {
+      "name": "list_tickets",
+      "description": "Read tickets on one board.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "board"
+        ],
+        "additionalProperties": false
+      },
+      "scope": "boards.read"
+    },
+    {
+      "name": "get_ticket",
+      "description": "Read a ticket by board and ticket ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "board",
+          "ticket"
+        ],
+        "additionalProperties": false
+      },
+      "scope": "boards.read"
+    },
+    {
+      "name": "list_notes",
+      "description": "Read your notes and notes shared with you.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "scope": "notes.read"
+    },
+    {
+      "name": "list_documents",
+      "description": "List accessible documents or Drive entries.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "area"
+        ],
+        "additionalProperties": false
+      },
+      "scope": "library.read"
+    },
+    {
+      "name": "list_whiteboards",
+      "description": "List shared whiteboards.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "scope": "whiteboards.read"
+    },
+    {
+      "name": "get_whiteboard",
+      "description": "Read a whiteboard diagram.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "scope": "whiteboards.read"
+    },
+    {
+      "name": "list_members",
+      "description": "Find workspace members by name or email. Returns names, IDs, roles and active status. Use next as cursor for the next page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "scope": "team.read"
+    },
+    {
+      "name": "list_workspace_actions",
+      "description": "Discover workspace commands and their parameter names. Filter by area, such as meeting, channel, roles or policy.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "area": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "scope": "by-command"
+    },
+    {
+      "name": "workspace_action",
+      "description": "Execute a workspace command as the token owner. Supply its normal desktop parameters, including revision or confirmation fields when required.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "board.create",
+              "board.save",
+              "board.delete",
+              "ticket.save",
+              "ticket.delete",
+              "ticket.detail",
+              "ticket.lookup",
+              "ticket.comments",
+              "ticket.history",
+              "ticket.comment",
+              "ideas.list",
+              "ideas.add",
+              "ideas.remove",
+              "canvas.list",
+              "canvas.get",
+              "canvas.save",
+              "canvas.patch",
+              "canvas.access",
+              "channel.list",
+              "channel.direct",
+              "channel.save",
+              "channel.history",
+              "channel.message",
+              "channel.older",
+              "channel.read",
+              "channel.post",
+              "channel.edit",
+              "channel.delete",
+              "channel.react",
+              "channel.pin",
+              "channel.vote",
+              "channel.clear",
+              "meeting.create",
+              "meeting.join",
+              "meeting.end",
+              "meeting.leave",
+              "meeting.policy",
+              "meeting.decline",
+              "meeting.pulse",
+              "meeting.admit",
+              "meeting.invite",
+              "meeting.moderate",
+              "meeting.recording",
+              "meeting.whiteboard",
+              "meeting.ice",
+              "meeting.signal",
+              "meeting.participants",
+              "member.save",
+              "roles.list",
+              "roles.save",
+              "contributions.get",
+              "contributions.set",
+              "policy.get",
+              "policy.set",
+              "settings.get",
+              "profile.save",
+              "limits.get",
+              "limits.save",
+              "conversations.order",
+              "conversations.arrange",
+              "conversations.visibility",
+              "dashboard.save",
+              "dashboard.visit",
+              "notes.list",
+              "notes.save",
+              "notes.delete",
+              "notes.projects",
+              "notes.project.create",
+              "notes.project.delete",
+              "library.list",
+              "library.save",
+              "library.access",
+              "library.remove",
+              "library.share",
+              "library.shared",
+              "file.list",
+              "file.start",
+              "file.finish",
+              "file.uploadSession",
+              "file.read",
+              "inbox.list",
+              "inbox.read",
+              "inbox.readAll",
+              "notification.detail",
+              "presence.list",
+              "presence.pulse",
+              "presence.end",
+              "figma.list",
+              "figma.save",
+              "figma.remove",
+              "repositories.connection",
+              "repositories.events",
+              "repositories.get",
+              "repositories.save",
+              "links.list",
+              "links.save",
+              "links.remove",
+              "eod.settings",
+              "eod.configure",
+              "eod.status",
+              "eod.own",
+              "eod.day",
+              "eod.history",
+              "eod.save",
+              "transcript.file",
+              "transcript.finish",
+              "transcript.start",
+              "transcript.stop",
+              "transcript.relay",
+              "transcript.begin"
+            ]
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "scope": "by-command"
+    },
+    {
+      "name": "start_meeting",
+      "description": "Start an instant meeting and invite members, channels or custom roles. Duration is in minutes and defaults to 30.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "invited": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roleIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "duration": {
+            "type": "integer"
+          },
+          "auto": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "scope": "meetings.write"
+    },
+    {
+      "name": "save_role",
+      "description": "Create or update a custom role. Supply all assigned member IDs. For an update, include its ID and current revision from roles.list.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "users"
+        ],
+        "additionalProperties": false
+      },
+      "scope": "team.write"
+    },
+    {
+      "name": "set_resource_permissions",
+      "description": "Set who may contribute to a resource. Use contributions.get first. ACL fields are everyone, roles, users, groups and exclude.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "acl": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "key",
+          "acl"
+        ],
+        "additionalProperties": false
+      },
+      "scope": "settings.write"
+    },
+    {
+      "name": "set_member_access",
+      "description": "Set a registered member’s active status and workspace role, within the token owner’s workspace permissions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "member",
+              "admin"
+            ]
+          }
+        },
+        "required": [
+          "email",
+          "active",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "scope": "team.write"
+    },
+    {
+      "name": "save_ticket",
+      "description": "Create or edit a ticket. Use a unique ID for a new ticket and supply the current revision for an edit.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "board",
+          "id",
+          "values"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "column": {
+            "type": "string"
+          }
+        }
+      },
+      "scope": "boards.write"
+    },
+    {
+      "name": "save_note",
+      "description": "Create a private note or update an owned note. Editing requires its current revision. Sharing and project membership are preserved.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "body"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
+      },
+      "scope": "notes.write"
+    },
+    {
+      "name": "add_document_link",
+      "description": "Add a document link with the same folder visibility as the desktop app.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "url"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          }
+        }
+      },
+      "scope": "library.write"
+    },
+    {
+      "name": "get_board",
+      "description": "Read board configuration, membership and revision before editing.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "board"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "type": "string"
+          }
+        }
+      },
+      "scope": "boards.read"
+    },
+    {
+      "name": "create_board",
+      "description": "Create a project board.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "config"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object"
+          },
+          "members": {
+            "type": "object"
+          }
+        }
+      },
+      "scope": "boards.write"
+    },
+    {
+      "name": "update_board",
+      "description": "Save the complete board configuration and membership at its current revision.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "board",
+          "config",
+          "members",
+          "rev"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object"
+          },
+          "members": {
+            "type": "object"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
+      },
+      "scope": "boards.write"
+    },
+    {
+      "name": "delete_board",
+      "description": "Delete a board. Confirm its current name and revision.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "board",
+          "rev",
+          "confirm"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "confirm": {
+            "type": "string"
+          }
+        }
+      },
+      "scope": "boards.write"
+    },
+    {
+      "name": "delete_ticket",
+      "description": "Delete a ticket at its current revision.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "board",
+          "ticket",
+          "rev"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
+      },
+      "scope": "boards.write"
+    },
+    {
+      "name": "comment_on_ticket",
+      "description": "Add a comment to an accessible ticket.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "board",
+          "ticket",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "scope": "boards.write"
+    },
+    {
+      "name": "delete_note",
+      "description": "Delete one of your notes at its current revision.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "rev"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
+      },
+      "scope": "notes.write"
+    },
+    {
+      "name": "share_note",
+      "description": "Set the teammates who can read an owned note. Pass the complete set of user IDs.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "rev",
+          "shared"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "shared": {
+            "type": "array"
+          }
+        }
+      },
+      "scope": "notes.write"
+    },
+    {
+      "name": "save_whiteboard",
+      "description": "Create or update a whiteboard with its complete element list. Supply the revision for edits.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "elements"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "elements": {
+            "type": "array"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
+      },
+      "scope": "whiteboards.write"
+    },
+    {
+      "name": "share_whiteboard",
+      "description": "Update whiteboard sharing and editing settings as its owner.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "rev",
+          "audience"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "audience": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "array"
+          },
+          "editMode": {
+            "type": "string"
+          },
+          "editors": {
+            "type": "array"
+          }
+        }
+      },
+      "scope": "whiteboards.write"
+    },
+    {
+      "name": "save_library_item",
+      "description": "Create or edit a link or folder in docs or drive. Supply its existing metadata and revision for edits.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "area",
+          "name",
+          "acl"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "area": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "acl": {
+            "type": "object"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "independent": {
+            "type": "boolean"
+          },
+          "uploadAcl": {
+            "type": "object"
+          },
+          "category": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "string"
+          }
+        }
+      },
+      "scope": "library.write"
+    },
+    {
+      "name": "set_library_access",
+      "description": "Update document or Drive entry access at its current revision.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "rev",
+          "acl"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "acl": {
+            "type": "object"
+          },
+          "independent": {
+            "type": "boolean"
+          },
+          "uploadAcl": {
+            "type": "object"
+          }
+        }
+      },
+      "scope": "library.write"
+    },
+    {
+      "name": "list_conversations",
+      "description": "List visible channels, direct messages and group chats with unread_count.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      },
+      "scope": "chat.read"
+    },
+    {
+      "name": "read_messages",
+      "description": "Read newest first. since is inclusive Unix time in milliseconds.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channel"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "since": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      },
+      "scope": "chat.read"
+    },
+    {
+      "name": "read_thread",
+      "description": "Read a root message and its replies, including nested replies.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channel",
+          "root"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "root": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "since": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      },
+      "scope": "chat.read"
+    },
+    {
+      "name": "list_unread",
+      "description": "Search visible conversations in channel ID order, newest first within each. Continue with next, including on empty pages.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "since": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      },
+      "scope": "chat.read"
+    },
+    {
+      "name": "list_mentions",
+      "description": "Search visible conversations in channel ID order, newest first within each. Continue with next, including on empty pages.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "since": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      },
+      "scope": "chat.read"
+    },
+    {
+      "name": "search_messages",
+      "description": "Search visible conversations in channel ID order, newest first within each. Continue with next, including on empty pages.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "since": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          }
+        }
+      },
+      "scope": "chat.read"
+    },
+    {
+      "name": "send_message",
+      "description": "Send as the token owner with sent_by_assistant=true. Supply exactly one of channel or recipient and reuse id for a retry.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "recipient": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "maxItems": 30,
+            "uniqueItems": true
+          },
+          "reply": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        }
+      },
+      "scope": "chat.write"
+    },
+    {
+      "name": "edit_message",
+      "description": "Edit an owned message at its current revision.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channel",
+          "id",
+          "body",
+          "rev"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 8000
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "scope": "chat.write"
+    },
+    {
+      "name": "delete_message",
+      "description": "Delete an owned message at its current revision.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channel",
+          "id",
+          "rev"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "scope": "chat.write"
+    },
+    {
+      "name": "mark_read",
+      "description": "Advance your read position through the specified message.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channel",
+          "id"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        }
+      },
+      "scope": "chat.write"
+    },
+    {
+      "name": "add_reaction",
+      "description": "Add a reaction. Retrying preserves your reaction.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channel",
+          "id",
+          "emoji"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "emoji": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          }
+        }
+      },
+      "scope": "chat.write"
+    },
+    {
+      "name": "get_attachment",
+      "description": "Read a chat, ticket, note or Drive attachment by file ID. PDF pages are numbered from 1. Follow next for further content. Files over 20 MiB return a signed download URL.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "render": {
+            "enum": [
+              "text",
+              "image"
+            ],
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        }
+      },
+      "scope": "files.read"
+    },
+    {
+      "name": "list_meetings",
+      "description": "List invited meetings with agenda and notes. Set include_transcripts to include the first authorized transcript page per meeting (up to 10 meetings per page).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "include_transcripts": {
+            "type": "boolean"
+          }
+        }
+      },
+      "scope": "meetings.read"
+    },
+    {
+      "name": "get_meeting",
+      "description": "Get a meeting, agenda, notes and accessible transcript pages. Continue with next.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        }
+      },
+      "scope": "meetings.read"
+    },
+    {
+      "name": "create_meeting",
+      "description": "Create an instant meeting (default) or schedule with start. Invites member IDs, channels or roles.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "agenda": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 20000
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 30000
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000
+          },
+          "duration": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 480
+          },
+          "auto": {
+            "type": "boolean"
+          },
+          "invited": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "maxItems": 300,
+            "uniqueItems": true
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "maxItems": 300,
+            "uniqueItems": true
+          },
+          "roleIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "maxItems": 300,
+            "uniqueItems": true
+          },
+          "instant": {
+            "type": "boolean"
+          }
+        }
+      },
+      "scope": "meetings.write"
+    },
+    {
+      "name": "update_meeting",
+      "description": "Update a meeting you host. Omitted fields are preserved.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "agenda": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 20000
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 30000
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000
+          },
+          "duration": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 480
+          },
+          "auto": {
+            "type": "boolean"
+          }
+        }
+      },
+      "scope": "meetings.write"
+    },
+    {
+      "name": "cancel_meeting",
+      "description": "Cancel a meeting you host at its current revision.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "scope": "meetings.write"
+    },
+    {
+      "name": "get_member",
+      "description": "Get a member by ID, including their display name and workspace and custom roles.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        }
+      },
+      "scope": "team.read"
+    },
+    {
+      "name": "list_eod_reports",
+      "description": "List EOD reports for a workspace calendar day, subject to the app’s visibility rules.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "day": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 10,
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        }
+      },
+      "scope": "eod.read"
+    },
+    {
+      "name": "get_eod_report",
+      "description": "Read the report for one member on one day. Defaults to your own report.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "day"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 10,
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "member": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        }
+      },
+      "scope": "eod.read"
+    },
+    {
+      "name": "list_figma_projects",
+      "description": "List Figma design files and FigJam boards linked in the workspace.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "design",
+              "board",
+              "all"
+            ]
+          }
+        }
+      },
+      "scope": "figma.read"
+    },
+    {
+      "name": "get_figma_board",
+      "description": "Get a saved Figma design or FigJam board and its original and embed URLs.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        }
+      },
+      "scope": "figma.read"
+    },
+    {
+      "name": "register_webhook",
+      "description": "Register a public HTTPS callback. Save the returned signing secret once. Subscriptions also require read access to each event area.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "events"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "message.created",
+                "mention.created",
+                "meeting.created",
+                "meeting.updated",
+                "meeting.cancelled",
+                "meeting.ended",
+                "meeting.*",
+                "ticket.updated",
+                "eod.submitted"
+              ]
+            },
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 9
+          }
+        }
+      },
+      "scope": "webhooks.write"
+    },
+    {
+      "name": "list_webhooks",
+      "description": "List your webhook subscriptions. Signing secrets are omitted.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      },
+      "scope": "webhooks.read"
+    },
+    {
+      "name": "delete_webhook",
+      "description": "Remove your webhook at its current revision.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "scope": "webhooks.write"
+    }
+  ]
+}
