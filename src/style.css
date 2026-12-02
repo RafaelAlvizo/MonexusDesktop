@@ -1909,13 +1909,21 @@ button.activity-row:hover { background: var(--hover); }
 .delivery-choice.on { background: var(--tint); }
 .delivery-choice:has(input:disabled) { opacity: .6; cursor: default; }
 .delivery-choice input { width: auto; margin: 0; accent-color: var(--accent); }
-.plugin-card { max-width: 650px; padding: 26px; display: grid; gap: 20px; }
-.plugin-heading { display: flex; gap: 14px; align-items: center; }
-.plugin-heading h2 { margin-top: 4px; }
-.plugin-icon { width: 56px; height: 56px; }
-.plugin-card p { color: var(--dim); max-width: 62ch; line-height: 1.65; }
-.plugin-settings { display: grid; gap: 12px; padding: 16px; background: var(--lane); border-radius: 10px; }
-.plugin-settings .label { max-width: 200px; }
+.plugin-card { width:min(100%,340px);padding:14px 16px;display:grid;gap:10px;border-radius:16px; }
+.plugin-heading,.buddy-intro { display:flex;gap:12px;align-items:center; }
+.plugin-heading img {width:40px;height:40px;}
+.plugin-heading h2 {margin:0;font-size:16px;}.plugin-heading small {font-size:11px;}
+.plugin-card p,.buddy-intro p {color:var(--dim);margin:0;line-height:1.45;}
+.plugin-card .btn {min-height:29px;padding:4px 9px;font-size:12px;}
+.buddy-details {max-width:480px;border-radius:20px;}.buddy-intro img {width:56px;height:56px;}
+.buddy-shortcuts {background:var(--tint);border-radius:15px;padding:14px 16px;}
+.buddy-shortcuts h3 {margin:0 0 8px;}.buddy-shortcuts p {margin:4px 0;}
+.buddy-settings {border:1px solid var(--line);border-radius:15px;padding:0 14px;}
+.buddy-settings label,.buddy-settings label span {display:flex;align-items:center;gap:8px;}
+.buddy-settings label {min-height:46px;justify-content:space-between;}.buddy-settings label+label {border-top:1px solid var(--line);}
+.buddy-settings select {width:auto;}.buddy-settings input[role=switch] {appearance:none;width:34px;height:20px;border-radius:14px;background:var(--dim);position:relative;cursor:pointer;}
+.buddy-settings input[role=switch]:checked {background:var(--accent);}.buddy-settings input[role=switch]::after {content:"";position:absolute;background:white;border-radius:50%;width:14px;height:14px;left:2px;top:2px;transition:transform .15s;}
+.buddy-settings input[role=switch]:checked::after {transform:translateX(14px);}
 .recipient-picker > input { width: 100%; }
 .recipient-picker .activity-row { flex-shrink: 0; }
 .notice-message .text-btn { position: static; font-size: 13px; width: auto; height: auto; color: var(--accent); }

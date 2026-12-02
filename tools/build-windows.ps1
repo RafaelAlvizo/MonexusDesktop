@@ -50,7 +50,8 @@ $versionSource = Join-Path $output ('version-' + [guid]::NewGuid().ToString('N')
 [IO.File]::WriteAllText($versionSource, ('internal static class BuildVersion { public const string Value = "' + $releaseVersion + '"; }'))
 # Ship the monitor independently. Only its expected checksum is compiled into the host.
 $buddy = Join-Path $release 'Monexus-Performance-Buddy.exe'
-& $compiler @baseArgs "/out:$buddy" (Join-Path $rootPath 'plugins\PerformanceBuddy.cs')
+$wpf = Join-Path $framework 'WPF'
+& $compiler @baseArgs "/out:$buddy" "/r:$wpf\WindowsBase.dll" "/r:$wpf\PresentationCore.dll" "/r:$wpf\PresentationFramework.dll" '/r:System.Xaml.dll' "/resource:$rootPath\plugins\Review.xaml,review-layout" "/resource:$rootPath\plugins\RobotFrames.png,robot-frames" (Join-Path $rootPath 'plugins\PerformanceBuddy.cs') (Join-Path $rootPath 'plugins\BuddyFace.cs') (Join-Path $rootPath 'plugins\BuddyProcesses.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Performance Buddy compilation failed.' }
 $hash = [Security.Cryptography.SHA256]::Create()
 try { $buddyHash = [BitConverter]::ToString($hash.ComputeHash([IO.File]::ReadAllBytes($buddy))).Replace('-','') } finally { $hash.Dispose() }
@@ -58,7 +59,7 @@ $catalog = Join-Path $output ('catalog-' + [guid]::NewGuid().ToString('N') + '.c
 [IO.File]::WriteAllText($catalog, ('internal static class BuddyPackage { public const string Hash = "' + $buddyHash + '"; }'))
 $pluginHost = Join-Path $rootPath 'desktop\PluginLibrary.cs'
 $hostArgs = @("/out:$stage\Monexus.exe",$versionSource,"/r:$stage\Microsoft.Web.WebView2.Core.dll","/r:$stage\Microsoft.Web.WebView2.WinForms.dll",'/r:System.Web.Extensions.dll',"/r:$framework\System.Runtime.WindowsRuntime.dll","/r:$($facade.FullName)","/r:$winmd\Windows.Foundation.winmd","/r:$winmd\Windows.UI.winmd","/r:$winmd\Windows.Data.winmd","$rootPath\desktop\Host.cs")
-& $compiler @baseArgs @hostArgs $catalog $pluginHost '/r:System.Net.Http.dll' (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\PresenterControls.cs') (Join-Path $rootPath 'desktop\MeetingInvitation.cs') (Join-Path $rootPath 'desktop\MessageAlert.cs') (Join-Path $rootPath 'desktop\CloseChoice.cs')
+& $compiler @baseArgs @hostArgs $catalog $pluginHost '/r:System.Net.Http.dll' (Join-Path $rootPath 'desktop\ReleaseCheck.cs') (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\PresenterControls.cs') (Join-Path $rootPath 'desktop\MeetingInvitation.cs') (Join-Path $rootPath 'desktop\MessageAlert.cs') (Join-Path $rootPath 'desktop\CloseChoice.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Windows host compilation failed.' }
 Copy-Item (Join-Path $stage 'Monexus.exe') (Join-Path $stage 'Monexus.Invites.exe')
 Add-Type -AssemblyName System.IO.Compression.FileSystem

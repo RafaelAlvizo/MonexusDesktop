@@ -53,6 +53,7 @@ import Directory from './views/Directory.jsx';
 const Dashboard=lazy(()=>import('./views/Dashboard.jsx'));
 const Admin = lazy(() => import('./views/Admin.jsx')),
   Plugins = lazy(() => import('./views/Plugins.jsx')),
+  BuddyDetails = lazy(() => import('./views/Plugins.jsx').then(module => ({ default: module.BuddyDetails }))),
   Channels = lazy(() => import('./views/Channels.jsx')),
   FigmaResource = lazy(() => import('./views/Figma.jsx')),
   Meetings = lazy(() => import('./views/Meetings.jsx')),
@@ -169,7 +170,7 @@ function SignIn({ onClose, connect }) {
     </Modal>
   );
 }
-function App({ showRelease }) {
+function App({ showRelease, showBuddy }) {
   const sharingPrivate = usePresentationPrivacy();
   const [compose, setCompose] = useState(null);
   const [opened,setOpened]=useState([]), [targets,setTargets]=useState({}), [dashboardChannels,setDashboardChannels]=useState(null);
@@ -712,7 +713,7 @@ function App({ showRelease }) {
           ) : place === 'inbox' ? (
             <InboxPage {...shared} open={openNotice} showRelease={showRelease} />
           ) : place === 'plugins' ? (
-            <Plugins/>
+            <Plugins showDetails={showBuddy}/>
           ) : place === 'figma' ? (
             <FigmaResource {...shared} />
           ) : place === 'canvas' ? (
@@ -822,6 +823,8 @@ function App({ showRelease }) {
 }
 function Workspace() {
   const [release, show] = useState(false);
+  const [available, setAvailable] = useState(''), [dismissed, dismiss] = useState('');
+  const [buddy, setBuddy] = useState(false);
   const sharingPrivate = usePresentationPrivacy();
   useEffect(() => {
     if (detached) return;
@@ -832,12 +835,30 @@ function Workspace() {
       localStorage.setItem(key, releaseVersion);
     }
     if (!desktop) { check(false); return; }
-    const receive = e => { if (e.data?.kind === 'release_status') check(e.data.upgraded); };
+    const checkUpdate = () => nativeAction('check_update');
+    const receive = e => {
+      if (e.data?.kind === 'release_status') check(e.data.upgraded);
+      if (e.data?.kind === 'available_update') setAvailable(e.data.version);
+      if (e.data?.kind === 'workspace_reopened') { dismiss(''); checkUpdate(); }
+      if (e.data?.kind === 'open_plugin_details') setBuddy(true);
+    };
     desktop.addEventListener('message', receive);
     nativeAction('release_status');
-    return () => desktop.removeEventListener('message', receive);
+    nativeAction('workspace_ready');
+    checkUpdate();
+    const timer = setInterval(checkUpdate, 60000);
+    window.addEventListener('focus', checkUpdate);
+    return () => { clearInterval(timer); window.removeEventListener('focus', checkUpdate); desktop.removeEventListener('message', receive); };
   }, []);
-  return <><App showRelease={() => show(true)}/>{release && !sharingPrivate && <Modal className="release-dialog" title="What’s new in Monexus" subtitle={'Installed version '+releaseVersion} onClose={() => show(false)}>
+  const prompt = available && available !== dismissed && !sharingPrivate;
+  return <><App showRelease={() => show(true)} showBuddy={() => setBuddy(true)}/>
+    {buddy && <Suspense fallback={null}><BuddyDetails close={() => setBuddy(false)}/></Suspense>}
+    {prompt && <Modal title="A Monexus update is ready" onClose={() => dismiss(available)}>
+      <div className="form-body"><p>Version {available} is ready to install. Save your work before Monexus restarts.</p></div>
+      <footer><Btn onClick={() => dismiss(available)}>Later</Btn><Btn kind="primary" icon={Download}
+        onClick={() => { dismiss(available); nativeAction('update',{version:available}); }}>Install update</Btn></footer>
+    </Modal>}
+    {release && !prompt && !sharingPrivate && <Modal className="release-dialog" title="What’s new in Monexus" subtitle={'Installed version '+releaseVersion} onClose={() => show(false)}>
     <div className="form-body release-notes">
       {releaseSections.map(section => <section key={section.title}><h3>{section.title}</h3><ul>
         {section.items.map(item => <li key={item}>{item}</li>)}</ul></section>)}</div>

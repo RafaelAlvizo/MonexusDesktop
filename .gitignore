@@ -48,3 +48,7 @@
 !/AGENTS.md
 !/plugins/
 !/plugins/*.cs
+!/plugins/Review.xaml
+!/plugins/RobotFrames.png
+!/public/buddy/
+!/public/buddy/robot.png

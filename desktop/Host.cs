@@ -263,10 +263,17 @@ internal class WorkspaceWindow : Form {
         if (signal == null) { ShowInTaskbar = false; Opacity = 0; return; }
         var screen=Screen.PrimaryScreen.WorkingArea;Width=Math.Min(1440,screen.Width);Height=Math.Min(900,screen.Height);
         StartPosition=FormStartPosition.CenterScreen;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        var menu=new ContextMenuStrip();menu.Items.Add("Open Monexus Workspace",null,delegate { RestoreWorkspace(); });menu.Items.Add("Quit Monexus Workspace",null,delegate { QuitCompletely(); });
+        var menu=new ContextMenuStrip();menu.Items.Add("Open Monexus Workspace",null,delegate { OpenWorkspace(); });menu.Items.Add("Quit Monexus Workspace",null,delegate { QuitCompletely(); });
         tray.Text=Text;tray.Icon=Icon;tray.ContextMenuStrip=menu;tray.Visible=!receiver;
         if (receiver) { Opacity=0; ShowInTaskbar=false; }
-        tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)RestoreWorkspace();};
+        tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)OpenWorkspace();};
+        tray.BalloonTipClicked+=delegate { OpenWorkspace(); };
+        bool wasMinimized=false;
+        Resize+=delegate {
+            bool minimized=WindowState==FormWindowState.Minimized;
+            if (!receiver && wasMinimized && !minimized) NotifyWorkspaceOpened();
+            wasMinimized=minimized;
+        };
         Shown+=StartWebView;
         quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, InstallPaths.QuitEvent(receiver ? "Monexus.Invites" : "Monexus"));
         quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, (o,t) => {
@@ -312,6 +319,13 @@ internal class WorkspaceWindow : Form {
         FormClosed+=(s,e)=>{if(showWait!=null)showWait.Unregister(null);tray.Visible=false;tray.Dispose();};
     }
     void RestoreWorkspace(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();OpenPendingNotice();if(workspaceEnv!=null)OpenPendingMeeting(workspaceEnv);}
+    void OpenWorkspace() {
+        RestoreWorkspace();
+        NotifyWorkspaceOpened();
+    }
+    void NotifyWorkspaceOpened() {
+        if (view != null && view.CoreWebView2 != null) view.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"workspace_reopened\"}");
+    }
     static void ConfigureView(CoreWebView2 core) {
         core.Settings.AreDevToolsEnabled=false;
         core.Settings.AreHostObjectsAllowed=false;
@@ -535,7 +549,7 @@ internal class WorkspaceWindow : Form {
     }
 
     async void StartWebView(object sender,EventArgs args) {
-        if (!receiver) showWait=ThreadPool.RegisterWaitForSingleObject(showEvent,(o,t)=>{if(!IsDisposed)BeginInvoke(new Action(RestoreWorkspace));},null,Timeout.Infinite,false);
+        if (!receiver) showWait=ThreadPool.RegisterWaitForSingleObject(showEvent,(o,t)=>{if(!IsDisposed)BeginInvoke(new Action(OpenWorkspace));},null,Timeout.Infinite,false);
         string stage = "open your Monexus profile";
         try {
             if(String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER")))InstallPaths.EnsureRoot();
@@ -555,10 +569,20 @@ internal class WorkspaceWindow : Form {
             meetingAlarm.Tick += (s,e) => {meetingAlarm.Stop();core.PostWebMessageAsJson("{\"kind\":\"meeting_clock\"}");};
             FormClosed += (s,e) => meetingAlarm.Dispose();
             PluginLibrary plugins=null;
+            var releases = new ReleaseCheck();
+            string offeredVersion = "";
+            bool pendingDetails = false, shellReady = false;
+            Action showDetails = () => {
+                if (!shellReady) { pendingDetails = true; return; }
+                pendingDetails = false; RestoreWorkspace();
+                core.PostWebMessageAsJson("{\"kind\":\"open_plugin_details\"}");
+            };
             Action<string> reportPlugin = error => {
                 if (!IsDisposed && plugins != null) core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(plugins.State(error)));
             };
             plugins = new PluginLibrary(this, () => reportPlugin(""));
+            plugins.DetailsRequested += showDetails;
+            FormClosed += (s,e) => releases.Dispose();
             FormClosed += (s,e) => plugins.Dispose();
             if (!receiver) plugins.Restore();
             core.WebMessageReceived+=async (s,e)=>{
@@ -566,6 +590,19 @@ internal class WorkspaceWindow : Form {
                 try {
                     var msg=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
                     string command=Convert.ToString(msg["command"]);
+                    if(command=="workspace_ready" && !receiver) {
+                        shellReady = true;
+                        if (pendingDetails) showDetails();
+                    }
+                    if(command=="check_update" && !receiver) {
+                        string newer = await releases.Check();
+                        if(!IsDisposed && !quitting) {
+                            if(newer!="" && newer!=offeredVersion && !presentationPrivacy && (!Visible || WindowState==FormWindowState.Minimized))
+                                tray.ShowBalloonTip(7000,"Monexus update ready","Open Monexus to install version "+newer+".",ToolTipIcon.Info);
+                            offeredVersion=newer;
+                            core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="available_update",version=newer}));
+                        }
+                    }
                     if(command=="open_window")OpenWorkspaceWindow(env,Convert.ToString(msg["url"]),Convert.ToString(msg["title"]));
                     if(command=="unread_badge")SetBadge(Convert.ToInt32(msg["count"]));
                     if(command=="invite_receiver" && !receiver && !quitting) {
@@ -617,7 +654,10 @@ internal class WorkspaceWindow : Form {
                     }
                     if(command=="update"){
                         string setup=Path.Combine(InstallPaths.Root,"MonexusSetup.exe");
-                        if(File.Exists(setup))InstallPaths.StartInstalledExecutable(setup,"/update");
+                        Version confirmed;
+                        string argsUpdate = msg.ContainsKey("version") && Version.TryParse(Convert.ToString(msg["version"]),out confirmed)
+                            ? "/update /confirmed:"+confirmed.ToString() : "/update";
+                        if(File.Exists(setup))InstallPaths.StartInstalledExecutable(setup,argsUpdate);
                         else MessageBox.Show(this,"Run the Monexus Workspace installer to enable updates.");
                     }
                     if(command=="open_link")OpenWeb(Convert.ToString(msg["url"]));

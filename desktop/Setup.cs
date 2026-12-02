@@ -36,7 +36,7 @@ internal static class Setup {
         client.Headers["User-Agent"] = "MonexusWorkspace/" + Version;
         return client;
     }
-    static void ShowUpdate() {
+    static void ShowUpdate(string[] args) {
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         try {
             Version current = new Version(Version), available;
@@ -54,7 +54,7 @@ internal static class Setup {
                 string expected = Convert.ToString(asset["digest"]);
                 if (!System.Text.RegularExpressions.Regex.IsMatch(expected, "^sha256:[0-9a-f]{64}$"))
                     throw new InvalidDataException("The release has no installer checksum.");
-                if (MessageBox.Show("Install newest version?", Product, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (!args.Contains("/confirmed:" + available) && MessageBox.Show("Install newest version?", Product, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 var folder = Directory.CreateDirectory(Path.Combine(InstallPaths.EnsureRoot(), "Updates", available.ToString()));
                 download = Path.Combine(folder.FullName, InstallerName);
                 string temp = Path.Combine(folder.FullName, Guid.NewGuid().ToString("N") + ".exe");
@@ -300,7 +300,7 @@ internal static class Setup {
         Application.EnableVisualStyles();
         if(Array.Exists(args,a=>a.Equals("/update",StringComparison.OrdinalIgnoreCase))){
             bool first;
-            using(var guard=new System.Threading.Mutex(true, @"Local\Monexus.UpdateCheck",out first)) { if(first) ShowUpdate(); }
+            using(var guard=new System.Threading.Mutex(true, @"Local\Monexus.UpdateCheck",out first)) { if(first) ShowUpdate(args); }
             return 0;
         }
         bool reopen = Array.IndexOf(args, "/relaunch") >= 0;

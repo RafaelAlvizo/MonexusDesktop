@@ -1,0 +1,69 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  Title="Running apps · Monexus Performance Buddy" Width="700" Height="610" MinWidth="540" MinHeight="410" WindowStartupLocation="CenterScreen"
+  Background="#F4F8F5" FontFamily="Segoe UI" FontSize="13" Foreground="#203B34" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Padding" Value="14,7"/><Setter Property="Margin" Value="4,0,0,0"/>
+      <Setter Property="Background" Value="#E0EEE7"/><Setter Property="Foreground" Value="#254C3E"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="Shell" CornerRadius="14" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shell" Property="Opacity" Value=".77"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Shell" Property="Opacity" Value=".44"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Shell" Property="BorderBrush" Value="#275E49"/><Setter TargetName="Shell" Property="BorderThickness" Value="1"/></Trigger>
+        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+        <Border x:Name="Row" Background="Transparent" CornerRadius="10" Padding="10,6" Margin="0,1"><ContentPresenter/></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#F1F7F3"/></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#DDEFE6"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <Grid Margin="20,15"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+    <RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,12"><Image Name="Portrait" Width="50" Height="50" Margin="0,0,12,0" DockPanel.Dock="Left"/>
+      <StackPanel VerticalAlignment="Center"><TextBlock Text="Performance Buddy" FontSize="23" FontWeight="SemiBold"/>
+        <TextBlock Name="Status" Foreground="#52685D" Text="Checking your computer…"/></StackPanel></DockPanel>
+    <UniformGrid Grid.Row="1" Columns="2" Margin="0,0,0,14">
+      <Border Background="#DFF2E5" CornerRadius="17" Padding="15,10" Margin="0,0,5,0"><Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <DockPanel><TextBlock Text="Memory" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <TextBlock Name="MemoryValue" Text="—" FontSize="22" FontWeight="Bold" HorizontalAlignment="Right"/></DockPanel>
+        <Viewbox Grid.Row="1" Height="36" Stretch="Fill" Margin="0,5,0,0"><Canvas Width="240" Height="36" ClipToBounds="True">
+          <Line X1="0" Y1="35" X2="240" Y2="35" Stroke="#AFD9BD"/><Polyline Name="MemoryLine" Stroke="#27835B" StrokeThickness="2.5" StrokeLineJoin="Round" StrokeEndLineCap="Round"/></Canvas></Viewbox>
+      </Grid></Border>
+      <Border Background="#E8EAFB" CornerRadius="17" Padding="15,10" Margin="5,0,0,0"><Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <DockPanel><TextBlock Text="CPU" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <TextBlock Name="CpuValue" Text="—" FontSize="22" FontWeight="Bold" HorizontalAlignment="Right"/></DockPanel>
+        <Viewbox Grid.Row="1" Height="36" Stretch="Fill" Margin="0,5,0,0"><Canvas Width="240" Height="36" ClipToBounds="True">
+          <Line X1="0" Y1="35" X2="240" Y2="35" Stroke="#C6CBE9"/><Polyline Name="CpuLine" Stroke="#7161AA" StrokeThickness="2.5" StrokeLineJoin="Round" StrokeEndLineCap="Round"/></Canvas></Viewbox>
+      </Grid></Border>
+    </UniformGrid>
+    <Border Grid.Row="2" CornerRadius="17" Background="White" BorderBrush="#DCE5DE" BorderThickness="1" Padding="14">
+      <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <DockPanel><Button Name="Refresh" Content="Refresh" DockPanel.Dock="Right" HorizontalAlignment="Right"/>
+          <TextBlock Text="Running apps" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
+        <DockPanel Grid.Row="1" Margin="10,10,16,3"><TextBlock DockPanel.Dock="Right" Text="Memory ↓" Foreground="#63766D"/>
+          <TextBlock Text="App window" Foreground="#63766D"/></DockPanel>
+        <ListBox Name="Apps" Grid.Row="2" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+          ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True" AutomationProperties.Name="Running apps by memory usage">
+          <ListBox.ItemTemplate><DataTemplate><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="96"/></Grid.ColumnDefinitions>
+            <StackPanel><TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" ToolTip="{Binding Title}"/>
+              <TextBlock Text="{Binding Detail}" Foreground="#596F64" FontSize="11"/></StackPanel>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+              <TextBlock Text="{Binding MemoryLabel}" HorizontalAlignment="Right"/>
+              <Grid Width="64" Height="4" Margin="0,3,0,0"><Border CornerRadius="2" Background="#E5ECE7"/>
+                <Border CornerRadius="2" HorizontalAlignment="Left" Width="{Binding Bar}" Background="#78B69A"/></Grid></StackPanel>
+          </Grid></DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+        <DockPanel Grid.Row="3" Margin="0,10,0,0"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button Name="PauseApp" Content="Suspend" IsEnabled="False"/><Button Name="CloseApp" Content="Close app" IsEnabled="False" Background="#F7E8E4" Foreground="#764538"/>
+        </StackPanel><TextBlock Name="RowStatus" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#53695E" Margin="0,0,8,0" Text="Select an app to manage it."/></DockPanel>
+      </Grid></Border>
+    <DockPanel Grid.Row="3" Margin="0,9,0,0"><Button Name="TaskManager" DockPanel.Dock="Right" Content="Task Manager" Padding="10,5"/>
+      <TextBlock Name="HistoryLabel" VerticalAlignment="Center" Foreground="#5C7066" FontSize="12" Text="Live system usage · updates every 2 seconds"/></DockPanel>
+  </Grid>
+</Window>

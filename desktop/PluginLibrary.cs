@@ -13,6 +13,7 @@ internal sealed class PluginLibrary : IDisposable {
     internal static readonly string Folder = Path.Combine(InstallPaths.LocalData, "Plugins", "PerformanceBuddy");
     readonly Control host;
     readonly Action changed;
+    internal event Action DetailsRequested;
     Process worker;
     bool busy, disposed;
     string installed = "", startupError = "";
@@ -63,6 +64,8 @@ internal sealed class PluginLibrary : IDisposable {
             WorkingDirectory=Folder, UseShellExecute=false, RedirectStandardInput=true,
             RedirectStandardOutput=true, CreateNoWindow=true } };
         process.OutputDataReceived+=(s,e)=>{
+            if (e.Data=="details" && !disposed && host.IsHandleCreated)
+                host.BeginInvoke(new Action(()=>{ if (!disposed && worker==process && DetailsRequested!=null) DetailsRequested(); }));
             if (e.Data=="hidden" && !disposed && host.IsHandleCreated)
                 host.BeginInvoke(new Action(()=>{ if (!disposed && worker==process) { floating=false; Save(); changed(); } }));
         };
