@@ -93,7 +93,26 @@ internal class WorkspaceWindow : Form {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int TaskbarInit(IntPtr self);
     [UnmanagedFunctionPointer(CallingConvention.StdCall,CharSet=CharSet.Unicode)] delegate int SetOverlay(IntPtr self,IntPtr hwnd,IntPtr icon,[MarshalAs(UnmanagedType.LPWStr)]string description);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
-    readonly System.Windows.Media.MediaPlayer messagePlayer = new System.Windows.Media.MediaPlayer();
+    static void PlayMessageTone(string tone, double volume) {
+        if (volume <= 0) return;
+        var path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "web", "chat-sounds", tone + ".wav");
+        Task.Run(() => {
+            try {
+                // The bundled tones are 16-bit little-endian PCM with a standard WAV header.
+                var wave = File.ReadAllBytes(path);
+                if (wave.Length < 44 || BitConverter.ToInt16(wave, 20) != 1 ||
+                    BitConverter.ToInt16(wave, 34) != 16 || BitConverter.ToUInt32(wave, 36) != 0x61746164) return;
+                var gain = Math.Min(1, volume);
+                for (int i = 44; i + 1 < wave.Length; i += 2) {
+                    short scaled = (short)Math.Round(BitConverter.ToInt16(wave, i) * gain);
+                    wave[i] = (byte)scaled;
+                    wave[i + 1] = (byte)(scaled >> 8);
+                }
+                using (var stream = new MemoryStream(wave))
+                using (var player = new System.Media.SoundPlayer(stream)) player.PlaySync();
+            } catch (Exception error) { Debug.WriteLine(error.Message); }
+        });
+    }
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
     static readonly uint TaskbarReady=RegisterWindowMessage("TaskbarButtonCreated");
     protected override void WndProc(ref Message message){base.WndProc(ref message);if(message.Msg==TaskbarReady && unread>0)SetBadge(unread);}
@@ -316,7 +335,7 @@ internal class WorkspaceWindow : Form {
             foreach (var card in messages.ToArray()) card.Dispose();
             if (invitePrompt != null) invitePrompt.Dispose();
         };
-        FormClosed+=(s,e)=>{messagePlayer.Close();if(showWait!=null)showWait.Unregister(null);tray.Visible=false;tray.Dispose();};
+        FormClosed+=(s,e)=>{if(showWait!=null)showWait.Unregister(null);tray.Visible=false;tray.Dispose();};
     }
     void RestoreWorkspace(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();OpenPendingNotice();if(workspaceEnv!=null)OpenPendingMeeting(workspaceEnv);}
     void OpenWorkspace() {
@@ -682,12 +701,7 @@ internal class WorkspaceWindow : Form {
                             string tone=msg.ContainsKey("messageTone") ? Convert.ToString(msg["messageTone"]) : "dew";
                             if(Array.IndexOf(new[]{"dew","marimba","glass","bloom","tap","orbit"},tone)<0)tone="dew";
                             double volume = msg.ContainsKey("messageVolume") ? Convert.ToDouble(msg["messageVolume"]) : 0.75;
-                            messagePlayer.Stop();
-                            if (volume > 0) {
-                                messagePlayer.Open(new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"web","chat-sounds",tone+".wav")));
-                                messagePlayer.Volume = Math.Min(1, volume);
-                                messagePlayer.Play();
-                            }
+                            PlayMessageTone(tone, volume);
                             sound=false;
                         }
                         if(banner && msg.ContainsKey("channel") && !String.IsNullOrEmpty(Convert.ToString(msg["channel"]))) {
