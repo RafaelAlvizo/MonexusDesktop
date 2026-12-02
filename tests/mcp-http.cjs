@@ -295,6 +295,7 @@ async function check() {
   await use(t, 'delete_message', { channel, id: key, rev: 1 });
   const room = await use(t, 'create_meeting', {
     title: 'Fixture meeting',
+    start: Date.now()+86400000, duration:60,
     agenda: 'Agenda',
     notes: 'Notes',
     invited: [member],
@@ -337,8 +338,18 @@ async function check() {
     id: room.id,
     rev: 0,
     notes: 'Revised notes',
+    duration:null,
   });
   assert.equal(update.rev, 1);
+  assert.equal(update.duration,null);
+  assert.equal(update.end,null);
+  assert.equal((await use(t,'get_meeting',{id:room.id})).duration,null);
+  const unlimited=await use(t,'create_meeting',{title:'Unlimited fixture',duration:null});
+  assert.equal(unlimited.duration,null);
+  assert.equal((await use(t,'list_meetings')).items.find(r=>r.id===unlimited.id).duration,null);
+  const shifted=await use(t,'update_meeting',{id:room.id,rev:1,start:room.start+60000,invited:[]});
+  assert.equal(shifted.end,null);
+  await denied(m,'get_meeting',{id:room.id});
   await denied(m, 'update_meeting', {
     id: room.id,
     rev: 1,
@@ -346,7 +357,7 @@ async function check() {
   });
   await denied(t, 'cancel_meeting', { id: room.id, rev: 0 });
   assert.ok(
-    (await use(t, 'cancel_meeting', { id: room.id, rev: 1 })).cancelled,
+    (await use(t, 'cancel_meeting', { id: room.id, rev: shifted.rev })).cancelled,
   );
   const day = '2025-01-01';
   await command(member, 'eod.save', { day, body: 'EOD fixture', rev: 0 });
@@ -404,6 +415,64 @@ async function check() {
     });
   assert.equal(deliveries, 1);
   await use(t, 'delete_webhook', { id: hook.id, rev: 1 });
+  const cursorHook=await use(t,'register_webhook',{
+    url:'https://api2.cursor.sh/automations/webhook/00000000-0000-0000-0000-000000000000',
+    events:['message.created','mention.created']
+  });
+  assert.equal(cursorHook.signatureFormat,'timestamp-v1');
+  const keyFields={id:cursorHook.id,rev:1,key:'Authorization: Bearer local-fixture-key'};
+  await assert.rejects(command(outside,'mcp.cursorAuth',keyFields));
+  await command(owner,'mcp.cursorAuth',keyFields);
+  assert.equal((await command(owner,'mcp.cursorHooks')).find(h=>h.id===cursorHook.id).configured,true);
+  assert(!JSON.stringify(await use(t,'list_webhooks')).includes('local-fixture-key'));
+  const deliveryTypes=[];
+  for(const [i,author] of [owner,member].entries()){
+    const created={id:'dm_fixture_'+Date.now()+'_'+i,time:new Date().toISOString(),params:{},
+      data:{data:()=>({type:'direct_message',by:author,channel,message:key,mentions:[owner]})}};
+    await dispatch('outbox',created,async(h,e)=>{
+      assert.equal(h.id,cursorHook.id);deliveryTypes.push(e.type);return 202;
+    });
+  }
+  assert.deepEqual(deliveryTypes,['message.created','mention.created','message.created','mention.created']);
+  const {rt}=await import('../functions/platform.mjs');
+  const group='qa_channel_'+Date.now();
+  await rt().ref('channelAccess/'+group).set({kind:'text',everyone:true,name:'Test channel',permissions:{post:'member'}});
+  const channelEvent={id:group,time:new Date().toISOString(),params:{},
+    data:{data:()=>({type:'channel_message',by:owner,channel:group,message:key})}};
+  let channelDeliveries=0;
+  await dispatch('outbox',channelEvent,async(h,e)=>{
+    assert.equal(h.id,cursorHook.id);assert.equal(e.type,'message.created');channelDeliveries++;return 204;
+  });
+  assert.equal(channelDeliveries,1);
+  const hidden=await command(member,'channel.direct',{target:outside});
+  await dispatch('outbox',{...channelEvent,id:'private_'+group,data:{data:()=>({type:'direct_message',by:member,channel:hidden.id,message:key})}},
+    ()=>{throw Error('Unexpected private DM delivery');});
+  const { mcpChatEvent }=await import('../functions/index.mjs');
+  const https=require('node:https'), {EventEmitter}=require('node:events'), {createHmac}=require('node:crypto');
+  const originalRequest=https.request;let posted=0;
+  try{
+    https.request=function(url,options,callback){
+      if(url.hostname!=='api2.cursor.sh')return originalRequest.apply(this,arguments);
+      const request=new EventEmitter();
+      request.end=body=>{
+        const headers=options.headers,stamp=headers['X-Monexus-Timestamp'];
+        assert.equal(headers.Authorization,'Bearer local-fixture-key');
+        assert.equal(headers['Content-Type'],'application/json');
+        assert.equal(headers['X-Monexus-Signature'],'t='+stamp+',v1='+createHmac('sha256',cursorHook.secret).update(stamp+'.'+body).digest('hex'));
+        posted++;callback({statusCode:202,destroy(){}});request.emit('close');
+      };
+      return request;
+    };
+    const at=new Date().toISOString(),eventId='wrapper_'+Date.now(),document='outbox/'+eventId;
+    const project='demo-monexus',source='//firestore.googleapis.com/projects/'+project+'/databases/(default)';
+    const fields=Object.fromEntries(Object.entries({type:'direct_message',channel,message:key,by:owner}).map(([k,v])=>[k,{stringValue:v}]));
+    const event={specversion:'1.0',id:eventId,type:'google.cloud.firestore.document.v1.created',source,time:at,project,database:'(default)',namespace:'(default)',document,
+      datacontenttype:'application/json',data:{value:{name:source.slice('//firestore.googleapis.com/'.length)+'/documents/'+document,fields,createTime:at,updateTime:at}}};
+    await mcpChatEvent(event);await mcpChatEvent(event);
+    assert.equal(posted,1);
+  }finally{https.request=originalRequest;}
+  await use(t,'delete_webhook',{id:cursorHook.id,rev:2});
+  assert.equal((await fs.doc('mcpWebhookCredentials/'+cursorHook.id).get()).exists,false);
   const read = await grant(owner, ['chat.read', 'team.read']);
   assert.ok(!(await tools(read)).includes('send_message'));
   await denied(read, 'send_message', { channel, body: 'Denied' });

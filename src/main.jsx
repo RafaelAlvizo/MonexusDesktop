@@ -35,6 +35,7 @@ import { QuickActions, useNavigationOrder } from './Navigation.jsx';
 import { desktop, nativeAction } from './native.mjs';
 import { messageSound, messageVolume, playMessageSound } from './messageSound.mjs';
 import { presentationPrivate, usePresentationPrivacy } from './sharePrivacy.mjs';
+import { isViewingConversation } from './viewedConversation.mjs';
 import { defaultPrefs, isAdmin, deliveryAudience } from '../functions/core/model.mjs';
 import {
   Avatar,
@@ -369,10 +370,13 @@ function App({ showRelease, showBuddy }) {
     );
   }, [api, prefs.presence, inMeeting]);
   useEffect(
-    () =>
-      !detached && api ? api.watchAlerts((e) => {
+    () => {
+      if (detached || !api) return;
+      let listening = true;
+      const stop = api.watchAlerts(async (e) => {
         if(e.eodDay)window.dispatchEvent(new Event('monexus-eod-update'));
-        if (presentationPrivate() || !['Online', 'Idle'].includes(presence.current)) return;
+        if (e.message && e.channel && await isViewingConversation(api.uid, e.channel)) return;
+        if (!listening || presentationPrivate() || !['Online', 'Idle'].includes(presence.current)) return;
         const p = settings.current;
         if (desktop) {
           nativeAction('deliver_notification', {
@@ -403,7 +407,9 @@ function App({ showRelease, showBuddy }) {
             osc.onended = () => ctx.close();
           } catch {}
         }
-      }, tell) : undefined,
+      }, tell);
+      return () => { listening = false; stop(); };
+    },
     [api],
   );
   function visit(kind,key) {

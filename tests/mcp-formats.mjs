@@ -119,7 +119,7 @@ test('get_attachment returns image blocks and paged PDF text and rendered PNG', 
 test('webhook signature covers timestamp and exact bytes; callbacks are public HTTPS', () => {
   assert.equal(
     signature('abc', '123', '{}'),
-    'sha256=' + createHmac('sha256', 'abc').update('123.{}').digest('hex'),
+    't=123,v1=' + createHmac('sha256', 'abc').update('123.{}').digest('hex'),
   );
   for (const ip of [
     '127.0.0.1',
@@ -198,8 +198,9 @@ test('outgoing webhooks POST the signed bytes without following redirects', asyn
     stream.end=body=>{
       assert.deepEqual(JSON.parse(body),event);
       const headers=options.headers;
+      assert.equal(headers['Content-Type'],'application/json');
       assert.equal(headers['X-Monexus-Delivery'],event.id);
-      assert.equal(headers['X-Monexus-Signature'],signature('test-secret',headers['X-Monexus-Timestamp'],body));
+      assert.equal(headers['X-Monexus-Signature'],signature('test-secret',headers['X-Monexus-Timestamp'],body, hook.signatureFormat || 'sha256'));
       callback({statusCode,destroy(){}});
       stream.emit('close');
     };
@@ -207,5 +208,6 @@ test('outgoing webhooks POST the signed bytes without following redirects', asyn
   });
   const hook={url:'https://8.8.8.8/fixture',secret:'test-secret'};
   await deliver(hook,event);
+  hook.signatureFormat='timestamp-v1';await deliver(hook,event);
   statusCode=302;await assert.rejects(deliver(hook,event),/302/);
 });

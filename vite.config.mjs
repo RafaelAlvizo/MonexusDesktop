@@ -3,6 +3,9 @@ import { defineConfig, loadEnv } from 'vite';
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd()),
     emulator = env.VITE_USE_EMULATORS === '1';
+  const version = process.env.MONEXUS_RELEASE_VERSION || JSON.parse(readFileSync(new URL('./package.json',import.meta.url))).version;
+  if (command==='build' && JSON.parse(readFileSync(new URL('./public/mcp-manifest.json',import.meta.url))).version !== version)
+    throw Error('Update the bundled MCP manifest for desktop '+version+' before building. See UPDATES.md.');
   const connections =
     "'self' https://*.googleapis.com https://*.cloudfunctions.net https://*.firebaseio.com wss://*.firebaseio.com https://*.firebasedatabase.app wss://*.firebasedatabase.app" +
     (emulator
@@ -20,8 +23,7 @@ export default defineConfig(({ mode, command }) => {
   return {
     worker: {format:'es'},
     optimizeDeps: { entries:['index.html'] },
-    define: { __MONEXUS_VERSION__: JSON.stringify(process.env.MONEXUS_RELEASE_VERSION ||
-      JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version) },
+    define: { __MONEXUS_VERSION__: JSON.stringify(version) },
     plugins:
       command === 'build'
         ? [

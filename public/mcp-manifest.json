@@ -1,6 +1,6 @@
 {
   "name": "Monexus Workspace",
-  "version": "1.1",
+  "version": "1.5.6",
   "transport": "streamable-http",
   "endpoint": "https://us-central1-monexus-main-db.cloudfunctions.net/assistantMcp",
   "authentication": "Bearer personal access token",
@@ -65,6 +65,8 @@
     "channel.vote": "chat.write",
     "channel.clear": "chat.write",
     "meeting.create": "meetings.write",
+    "meeting.update": "meetings.write",
+    "meeting.cancel": "meetings.write",
     "meeting.join": "meetings.write",
     "meeting.end": "meetings.write",
     "meeting.leave": "meetings.write",
@@ -155,7 +157,8 @@
       "X-Monexus-Timestamp",
       "X-Monexus-Signature"
     ],
-    "signature": "sha256=hex(HMAC-SHA256(secret, timestamp + \".\" + raw_request_body))",
+    "signature": "t=<unix_seconds>,v1=<hex HMAC-SHA256(secret, unix_seconds + \".\" + raw_request_body)>",
+    "legacySignature": "sha256=<same hex digest> for subscriptions using sha256. list_webhooks returns signatureFormat.",
     "delivery": "At least once. Deduplicate by X-Monexus-Delivery, validate the HMAC and reject stale timestamps.",
     "retryWindowSeconds": 86400
   },
@@ -361,6 +364,8 @@
               "channel.vote",
               "channel.clear",
               "meeting.create",
+              "meeting.update",
+              "meeting.cancel",
               "meeting.join",
               "meeting.end",
               "meeting.leave",
@@ -454,7 +459,7 @@
     },
     {
       "name": "start_meeting",
-      "description": "Start an instant meeting and invite members, channels or custom roles. Duration is in minutes and defaults to 30.",
+      "description": "Start an instant meeting. Duration defaults to 30 minutes; pass null for no time limit.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -480,7 +485,13 @@
             }
           },
           "duration": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 5,
+            "maximum": 480,
+            "description": "Minutes (5–480), or null for no time limit. Omit on update to keep the current duration."
           },
           "auto": {
             "type": "boolean"
@@ -1517,9 +1528,13 @@
             "maximum": 8640000000000000
           },
           "duration": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 5,
-            "maximum": 480
+            "maximum": 480,
+            "description": "Minutes (5–480), or null for no time limit. Omit on update to keep the current duration."
           },
           "auto": {
             "type": "boolean"
@@ -1566,7 +1581,7 @@
     },
     {
       "name": "update_meeting",
-      "description": "Update a meeting you host. Omitted fields are preserved.",
+      "description": "Update a meeting you host. Omitted fields are preserved. Before it starts, invited replaces the guest list; channels and roleIds add members to it.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1607,12 +1622,49 @@
             "maximum": 8640000000000000
           },
           "duration": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 5,
-            "maximum": 480
+            "maximum": 480,
+            "description": "Minutes (5–480), or null for no time limit. Omit on update to keep the current duration."
           },
           "auto": {
             "type": "boolean"
+          },
+          "invited": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "maxItems": 300,
+            "uniqueItems": true
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "maxItems": 300,
+            "uniqueItems": true
+          },
+          "roleIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "maxItems": 300,
+            "uniqueItems": true
           }
         }
       },
@@ -1765,7 +1817,7 @@
     },
     {
       "name": "register_webhook",
-      "description": "Register a public HTTPS callback. Save the returned signing secret once. Subscriptions also require read access to each event area.",
+      "description": "Register a public HTTPS callback. Save the returned signing secret once. For Cursor, add its webhook API key in Settings → AI assistant. Subscriptions require read access to each event area.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1778,6 +1830,13 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2048
+          },
+          "signatureFormat": {
+            "type": "string",
+            "enum": [
+              "timestamp-v1",
+              "sha256"
+            ]
           },
           "events": {
             "type": "array",

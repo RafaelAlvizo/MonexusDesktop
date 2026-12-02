@@ -65,6 +65,27 @@ const tokenPermissions = {
   write: { label: 'Read and write', detail: 'Also create or edit tickets and your notes, and add document links.' },
   full: { label: 'Full access', detail: 'Send messages, start meetings, manage boards and files, set permissions, and manage roles and members with your current workspace permissions.' },
 };
+function CursorWebhooks({ api }) {
+  const hooks=useLoad(() => api.command('mcp.cursorHooks'),[api]);
+  const [selected,select]=useState(''), [key,setKey]=useState(''), [saved,setSaved]=useState('');
+  const job=useJob(), hook=hooks.data?.find(h=>h.id===selected) || hooks.data?.[0];
+  if (!hook) return <ErrorText error={hooks.error}/>;
+  return <div className="stack">
+    <h3>Cursor webhooks</h3>
+    <Label name="Automation"><select value={hook.id} onChange={e=>{select(e.target.value);setKey('');setSaved('');}}>
+      {hooks.data.map(h=><option key={h.id} value={h.id}>{h.automation}</option>)}
+    </select></Label>
+    <small>In the automation’s Webhook trigger, choose Generate auth header. Paste the header or its key here.</small>
+    <Label name="Cursor webhook API key"><input type="password" autoComplete="off" spellCheck={false}
+      placeholder={hook.configured ? 'Enter a replacement key' : 'Webhook API key'} value={key}
+      onChange={e=>{setKey(e.target.value);setSaved('');}}/></Label>
+    <div><Btn disabled={job.busy || !key.trim()} onClick={()=>job.run(async()=>{
+      await api.command('mcp.cursorAuth',{id:hook.id,rev:hook.rev,key});
+      setKey('');setSaved('Webhook key saved.');hooks.refresh();
+    })}>Save webhook key</Btn></div>
+    {saved && <small role="status">{saved}</small>}<ErrorText error={job.error}/>
+  </div>;
+}
 export function AssistantConnection({ api }) {
   const [lifetime, setLifetime] = useState(''), [permission, setPermission] = useState('');
   const [restricted,setRestricted]=useState(false), [selected,setSelected]=useState([]);
@@ -132,6 +153,7 @@ export function AssistantConnection({ api }) {
         })}>Revoke token</Btn>}
       </div>
       <ErrorText error={job.error || status.error}/>
+      {active && <CursorWebhooks api={api}/>}
     </section>
   );
 }

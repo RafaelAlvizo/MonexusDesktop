@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, File, FolderClosed, Share2, ZoomIn, ZoomOut } from 'lucide-react';
 import { Btn, ErrorText, Modal, saveBlob, saveFile, useJob } from '../ui.jsx';
@@ -169,13 +169,42 @@ export default function FileViewer({
   const [zoom, setZoom] = useState(0),
     [pageTools, setPageTools] = useState(null),
     job = useJob();
-  const displayedImage = useRef(null),
+  const stage = useRef(null), displayedImage = useRef(null), wheelAnchor = useRef(null),
     fitWidth = useRef(0);
   function changeZoom(step) {
-    if (!displayedImage.current) return;
+    if (!displayedImage.current?.naturalWidth) return;
     if (!zoom) fitWidth.current = displayedImage.current.getBoundingClientRect().width;
-    setZoom(Math.max(25, Math.min(300, (zoom || 100) + step)));
+    setZoom(current => Math.max(25, Math.min(300, (current || 100) + step)));
   }
+  const wheelZoom = useEffectEvent(event => {
+    const img = displayedImage.current;
+    if (!img?.naturalWidth || !event.deltaY) return;
+    event.preventDefault();
+    if ((zoom === 300 && event.deltaY < 0) || (zoom === 25 && event.deltaY > 0)) return;
+    const bounds = img.getBoundingClientRect();
+    const { clientX, clientY } = event;
+    wheelAnchor.current = {
+      clientX, clientY,
+      x: (clientX - bounds.left) / bounds.width,
+      y: (clientY - bounds.top) / bounds.height,
+    };
+    changeZoom(event.deltaY < 0 ? 25 : -25);
+  });
+  useEffect(() => {
+    const el = stage.current;
+    if (asset?.type.kind !== 'image' || raw || !asset.url) return;
+    const onWheel = event => wheelZoom(event);
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [asset, raw]);
+  useLayoutEffect(() => {
+    const anchor = wheelAnchor.current;
+    wheelAnchor.current = null;
+    if (!anchor || !displayedImage.current) return;
+    const bounds = displayedImage.current.getBoundingClientRect();
+    stage.current.scrollBy(bounds.left + anchor.x * bounds.width - anchor.clientX,
+      bounds.top + anchor.y * bounds.height - anchor.clientY);
+  }, [zoom]);
   useEffect(() => {
     const abort = new AbortController();
     let url;
@@ -218,7 +247,7 @@ export default function FileViewer({
       );
   return createPortal(
     <Modal wide className="file-viewer" title={file.name} onClose={close}>
-      <div className={'viewer-stage viewer-' + (raw ? 'bytes' : kind || 'loading')}>
+      <div ref={stage} className={'viewer-stage viewer-' + (raw ? 'bytes' : kind || 'loading')}>
         {error && (
           <div className="preview-error">
             <ErrorText error={error} />

@@ -43,9 +43,9 @@ const localInput = (d) =>
   ':' +
   String(d.getMinutes()).padStart(2, '0');
 function Plan({ api, me, members, context, close, created }) {
-  const channel = context.ch,
+  const meeting = context.meeting, channel = context.ch,
     instant = context.mode === 'now';
-  const first = new Date(Date.now() + 30 * minute);
+  const first = new Date(meeting?.start ?? Date.now() + 30 * minute);
   first.setSeconds(0, 0);
   if (context.day && context.day > dayKey(first)) {
     const [y, m, d] = context.day.split('-').map(Number);
@@ -53,16 +53,16 @@ function Plan({ api, me, members, context, close, created }) {
     first.setHours(9, 0, 0, 0);
   }
   const [title, setTitle] = useState(
-      channel
+      meeting?.title ?? (channel
         ? channel.kind === 'direct'
           ? 'Call with ' + [me.name, channel.name].join(' & ')
           : channel.name + ' meeting'
-        : instant ? me.name + '’s meeting' : '',
+        : instant ? me.name + '’s meeting' : ''),
     ),
     [start, setStart] = useState(localInput(first)),
-    [duration, length] = useState(instant ? '' : '60'),
-    [auto, admission] = useState(true),
-    [invited, invite] = useState([]),
+    [duration, length] = useState(meeting ? (meeting.end == null ? '' : String((meeting.end-meeting.start)/minute)) : instant ? '' : '60'),
+    [auto, admission] = useState(meeting ? meeting.auto : true),
+    [invited, invite] = useState(() => meeting?.invited.filter(uid => uid !== me.id) || []),
     [query, search] = useState(''),
     [guestType, typeGuests] = useState('People'),
     [roleIds, setRoles] = useState([]),
@@ -94,7 +94,7 @@ function Plan({ api, me, members, context, close, created }) {
     job = useJob();
   return (
     <Modal
-      title={instant ? 'Start call' : 'Schedule a meeting'}
+      title={meeting ? 'Edit meeting' : instant ? 'Start call' : 'Schedule a meeting'}
       subtitle={channel?.name || 'Calendar'}
       onClose={() => !job.busy && close()}
     >
@@ -105,20 +105,14 @@ function Plan({ api, me, members, context, close, created }) {
           job.run(async () => {
             const popup = instant && reserveCallWindow(key.current, title);
             try {
-            const room = await api.command('meeting.create', {
-              id: key.current,
-              title,
-              channel: channel?.id || '',
-              instant,
-              start: new Date(start).getTime(),
-              duration: duration === '' ? null : Number(duration),
-              invited,
-              roleIds,
-              channels,
-              auto,
-            });
-            if (popup) popup.open();
-            await created(room);
+              const fields = { title, duration: duration === '' ? null : Number(duration),
+                invited, roleIds, channels, auto,
+                start: meeting && start === localInput(new Date(meeting.start)) ? meeting.start : new Date(start).getTime() };
+              const room = meeting
+                ? await api.command('meeting.update', { ...fields, id: meeting.id, rev: meeting.rev || 0, upcomingOnly: true })
+                : await api.command('meeting.create', { ...fields, id: key.current, channel: channel?.id || '', instant });
+              if (popup) popup.open();
+              await created(room);
             } catch (e) {
               if (popup) popup.cancel();
               throw e;
@@ -165,7 +159,7 @@ function Plan({ api, me, members, context, close, created }) {
             <Label name="Duration">
               <select value={duration} onChange={(e) => length(e.target.value)}>
                 <option value="">No time limit</option>
-                {[15, 30, 45, 60, 90, 120, 240, 480].map((n) => (
+                {[...new Set([15, 30, 45, 60, 90, 120, 240, 480, ...(duration ? [Number(duration)] : [])])].sort((a,b)=>a-b).map((n) => (
                   <option key={n} value={n}>
                     {n} minutes
                   </option>
@@ -249,12 +243,12 @@ function Plan({ api, me, members, context, close, created }) {
           <ErrorText error={job.error} />
         </div>
         <footer>
-          <Btn onClick={close}>Cancel</Btn>
+          <Btn disabled={job.busy} onClick={close}>Cancel</Btn>
           <button
             className="btn primary"
             disabled={job.busy || !title.trim()}
           >
-            {instant ? 'Start call' : 'Schedule meeting'}
+            {meeting ? 'Save changes' : instant ? 'Start call' : 'Schedule meeting'}
           </button>
         </footer>
       </form>
@@ -337,6 +331,7 @@ export default function Meetings({
     [now, setNow] = useState(Date.now()),
     [day, select] = useState(dayKey(new Date())),
     [plan, setPlan] = useState(null),
+    [deleting, setDeleting] = useState(null),
     [call, setCall] = useState(null),
     [invite, setInvite] = useState(null),
     [listing, setListing] = useState('Upcoming'),
@@ -352,7 +347,7 @@ export default function Meetings({
   useViewRefresh("meetings", () => bump(n => n + 1));
   const attempted = useRef(''), reportPlan=useRef(onPlan);
   reportPlan.current=onPlan;
-  useEffect(()=>{if(plan) reportPlan.current?.(plan.mode);},[plan]);
+  useEffect(()=>{if(plan && !plan.meeting) reportPlan.current?.(plan.mode);},[plan]);
   useEffect(() => {
     if (request) setPlan(request);
   }, [request]);
@@ -410,7 +405,7 @@ export default function Meetings({
       if (meetingEnded(m, now) || m.host === me.id || m.removed?.includes(me.id)) continue;
       const mode = modeFor(m), remaining = m.start - now;
       if ((!mode.sound && !mode.banner) || remaining > 5 * minute) continue;
-      const opening = remaining <= 0, key = opening ? inviteKey(m) : seen(m.id, 'soon');
+      const opening = remaining <= 0, key = opening ? inviteKey(m) : seen(m.id, 'soon' + m.start);
       if (localStorage.getItem(key) || (opening && (now >= invitationTime(m) + windowMs || call || invite))) continue;
       if (opening) { setInvite(m.id); break; }
       localStorage.setItem(key, '1');
@@ -584,9 +579,14 @@ export default function Meetings({
                   </div>
                   <div>
                     {meetingEnded(m, now) ? (
-                      <small>Ended</small>
+                      <small>{m.cancelled ? 'Cancelled' : 'Ended'}</small>
                     ) : now >= m.start ? (
                       joinButton(m)
+                    ) : m.host === me.id ? (
+                      <div className="row wrap">
+                        <Btn onClick={() => setPlan({ meeting:m })}>Edit</Btn>
+                        <Btn kind="danger" onClick={() => { job.setError(''); setDeleting(m); }}>Delete</Btn>
+                      </div>
                     ) : (
                       <span>Scheduled</span>
                     )}
@@ -614,11 +614,22 @@ export default function Meetings({
           created={async (m) => {
             select(dayKey(new Date(m.start)));
             if (m.instant) localStorage.setItem(seen(m.id, 'open'), '1');
-            else tell('Meeting scheduled.');
+            else tell(plan.meeting ? 'Meeting updated.' : 'Meeting scheduled.');
             setPlan(null);
           }}
         />
       )}
+      {deleting && <Modal title="Delete meeting?" onClose={() => !job.busy && setDeleting(null)}>
+        <div className="form-body"><p>Remove “{deleting.title}” from everyone’s upcoming meetings?</p>
+          <ErrorText error={job.error}/></div>
+        <footer>
+          <Btn disabled={job.busy} onClick={() => setDeleting(null)}>Keep meeting</Btn>
+          <Btn kind="danger" disabled={job.busy} onClick={() => job.run(async () => {
+            await api.command('meeting.cancel', { id:deleting.id, rev:deleting.rev || 0, upcomingOnly:true });
+            setDeleting(null); tell('Meeting deleted.');
+          })}>Delete meeting</Btn>
+        </footer>
+      </Modal>}
       {!desktop && incoming && policy && incomingMode.banner && !['Offline', 'Do Not Disturb'].includes(prefs.presence) &&
         !call &&
         createPortal(

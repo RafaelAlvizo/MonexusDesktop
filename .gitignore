@@ -46,6 +46,8 @@
 !/vite.config.mjs
 !/RELEASE_NOTES.md
 !/AGENTS.md
+!/UPDATES.md
+!/tools/mcp-manifest.mjs
 !/plugins/
 !/plugins/*.cs
 !/plugins/Review.xaml

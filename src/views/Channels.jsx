@@ -19,6 +19,7 @@ import { EmojiPicker, MediaPicker, FormatBar, FormattedBody, MessageLine, quickR
 import { shiftFormats, textChange, toggleFormat, trimChat } from '../chatFormatting.mjs';
 import { conversationReactions, displayedReactions } from '../reactionQueue.mjs';
 import { conversationOutbox } from '../chatOutbox.mjs';
+import { trackViewedConversation } from '../viewedConversation.mjs';
 import { validChatLink } from '../../functions/core/chat.mjs';
 import AttachmentPreview from './AttachmentPreview.jsx';
 import React, { useEffect, useLayoutEffect, useState, useRef, useSyncExternalStore } from 'react';
@@ -374,7 +375,7 @@ function Feed({
     const acknowledge = () => {
       if (!live || document.hidden || !document.hasFocus() || pending || latest === acknowledged.current) return;
       const el = stream.current;
-      if (!el || el.scrollHeight - el.scrollTop - el.clientHeight > 8) return;
+      if (!el || Math.abs(el.scrollTop) > 8) return;
       pending = true;
       api.command('channel.read', { channel: ch.id, id: latest })
         .then(() => { if (live) acknowledged.current = latest; })
@@ -477,7 +478,7 @@ function Feed({
     if (!confirmed.has(item.message.id)) all.push(item.message);
   }
   useLayoutEffect(() => {
-    if (follow.current && stream.current) stream.current.scrollTop = stream.current.scrollHeight;
+    if (follow.current && stream.current) stream.current.scrollTop = 0;
   }, [all.at(-1)?.id]);
   useEffect(() => { if (!pinned) outbox.observe(recent); }, [recent, pinned, outbox]);
   const can = (k) => channelAllows(ch, me, k);
@@ -597,11 +598,10 @@ function Feed({
         className="feed-posts"
         ref={stream}
         onScroll={(e) => {
-          const el = e.currentTarget;
-          follow.current =
-            el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          follow.current = Math.abs(e.currentTarget.scrollTop) < 80;
         }}
       >
+        <div className="feed-history">
         {all
           .filter((m) => !pinned || m.pinned)
           .map((row, i, shown) => {
@@ -772,6 +772,7 @@ function Feed({
           : historyState === 'loading' ? <Empty>Loading messages…</Empty>
           : <div role="alert"><ErrorText error={historyState} /><Btn onClick={() => retryHistory(n => n + 1)}>Retry messages</Btn></div>
         )}
+        </div>
       </div>
       {can('post') && (
         <div className="composer" onPaste={event => {
@@ -1119,6 +1120,8 @@ export default function Channels({
   const ch = peerId
     ? { ...raw, name: members.find((m) => m.id === peerId)?.name || 'Teammate' }
     : raw;
+  const viewedChannel = showing && !compose ? ch?.id : null;
+  useLayoutEffect(() => trackViewedConversation(api.uid, viewedChannel), [api.uid, viewedChannel]);
   useEffect(()=>{if (directoryReady) onDirectory?.(list);},[list,directoryReady,onDirectory]);
   const visitRef=useRef(onVisit); visitRef.current=onVisit;
   useEffect(()=>{

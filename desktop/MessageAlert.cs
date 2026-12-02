@@ -19,6 +19,16 @@ internal sealed class MessageAlert : Form {
     Point anchor;
     bool pending, editing;
     protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams {
+        get {
+            var style = base.CreateParams;
+            // Form.TopMost promotes the new handle with an activating SetWindowPos.
+            const int WS_EX_TOPMOST = 0x00000008;
+            const int WS_EX_NOACTIVATE = 0x08000000;
+            style.ExStyle |= WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+            return style;
+        }
+    }
 
     static GraphicsPath Rounded(Rectangle box, int radius) {
         int d = radius * 2;
@@ -47,7 +57,7 @@ internal sealed class MessageAlert : Form {
         if (!life.IsRunning) Location = new Point(point.X, point.Y + (animate ? 14 : 0));
     }
     internal MessageAlert(string signal,string title,string body,string conversation,Action open,Action<string,string> reply) {
-        Signal=signal; TopMost=true; ShowInTaskbar=false; FormBorderStyle=FormBorderStyle.None;
+        Signal=signal; ShowInTaskbar=false; FormBorderStyle=FormBorderStyle.None;
         StartPosition=FormStartPosition.Manual; AutoScaleMode=AutoScaleMode.None;
         ClientSize=new Size(364,142); DoubleBuffered=true; BackColor=Color.White;
         AccessibleName="Monexus message notification";
@@ -72,7 +82,12 @@ internal sealed class MessageAlert : Form {
         dismiss.FlatAppearance.BorderSize=0; dismiss.Click+=(s,e)=>Close();
         input.BorderStyle=BorderStyle.None; input.BackColor=ReplyColor; input.ForeColor=ink;
         input.Bounds=new Rectangle(26,107,244,23); input.MaxLength=8000; input.AccessibleName="Quick reply";
-        input.MouseDown+=(s,e)=>editing=true;
+        input.MouseDown+=(s,e)=>{
+            if(e.Button!=MouseButtons.Left)return;
+            Activate();
+            input.Focus();
+            editing=true;
+        };
         input.KeyDown+=(s,e)=>{editing=true;if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;send.PerformClick();}};
         input.Leave+=(s,e)=>editing=false;
         send.Bounds=new Rectangle(284,99,61,30); send.Text="Send"; send.FlatStyle=FlatStyle.Flat;
