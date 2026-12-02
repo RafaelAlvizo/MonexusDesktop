@@ -58,7 +58,7 @@ try { $buddyHash = [BitConverter]::ToString($hash.ComputeHash([IO.File]::ReadAll
 $catalog = Join-Path $output ('catalog-' + [guid]::NewGuid().ToString('N') + '.cs')
 [IO.File]::WriteAllText($catalog, ('internal static class BuddyPackage { public const string Hash = "' + $buddyHash + '"; }'))
 $pluginHost = Join-Path $rootPath 'desktop\PluginLibrary.cs'
-$hostArgs = @("/out:$stage\Monexus.exe",$versionSource,"/r:$stage\Microsoft.Web.WebView2.Core.dll","/r:$stage\Microsoft.Web.WebView2.WinForms.dll",'/r:System.Web.Extensions.dll',"/r:$framework\System.Runtime.WindowsRuntime.dll","/r:$($facade.FullName)","/r:$winmd\Windows.Foundation.winmd","/r:$winmd\Windows.UI.winmd","/r:$winmd\Windows.Data.winmd","$rootPath\desktop\Host.cs")
+$hostArgs = @("/r:$wpf\WindowsBase.dll","/r:$wpf\PresentationCore.dll","/out:$stage\Monexus.exe",$versionSource,"/r:$stage\Microsoft.Web.WebView2.Core.dll","/r:$stage\Microsoft.Web.WebView2.WinForms.dll",'/r:System.Web.Extensions.dll',"/r:$framework\System.Runtime.WindowsRuntime.dll","/r:$($facade.FullName)","/r:$winmd\Windows.Foundation.winmd","/r:$winmd\Windows.UI.winmd","/r:$winmd\Windows.Data.winmd","$rootPath\desktop\Host.cs")
 & $compiler @baseArgs @hostArgs $catalog $pluginHost '/r:System.Net.Http.dll' (Join-Path $rootPath 'desktop\ReleaseCheck.cs') (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\PresenterControls.cs') (Join-Path $rootPath 'desktop\MeetingInvitation.cs') (Join-Path $rootPath 'desktop\MessageAlert.cs') (Join-Path $rootPath 'desktop\CloseChoice.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Windows host compilation failed.' }
 Copy-Item (Join-Path $stage 'Monexus.exe') (Join-Path $stage 'Monexus.Invites.exe')

@@ -33,7 +33,7 @@ import { releaseVersion, releaseSections } from './releaseNotes.mjs';
 
 import { QuickActions, useNavigationOrder } from './Navigation.jsx';
 import { desktop, nativeAction } from './native.mjs';
-import { messageSound, playMessageSound } from './messageSound.mjs';
+import { messageSound, messageVolume, playMessageSound } from './messageSound.mjs';
 import { presentationPrivate, usePresentationPrivacy } from './sharePrivacy.mjs';
 import { defaultPrefs, isAdmin, deliveryAudience } from '../functions/core/model.mjs';
 import {
@@ -380,7 +380,7 @@ function App({ showRelease, showBuddy }) {
             body: e.body,
             banner: !!e.banner && p.banners,
             sound: !!e.sound && p.sound, account: api.uid, signal: e.id,
-            messageTone: messageSound(api.uid),
+            messageTone: messageSound(api.uid), messageVolume: messageVolume(api.uid),
             channel:e.message ? e.channel : '', conversation:e.conversation || '',
           });
           return;
@@ -390,7 +390,7 @@ function App({ showRelease, showBuddy }) {
           else tell({kind:'workspace_banner',title:e.title,body:e.body,signal:e.id});
         }
         if (e.sound && p.sound) {
-          if (e.message && e.channel) { playMessageSound(messageSound(api.uid)); return; }
+          if (e.message && e.channel) { playMessageSound(messageSound(api.uid), messageVolume(api.uid)); return; }
           try {
             const ctx = new AudioContext(),
               osc = ctx.createOscillator(),

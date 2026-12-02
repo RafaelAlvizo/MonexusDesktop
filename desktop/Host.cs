@@ -93,7 +93,7 @@ internal class WorkspaceWindow : Form {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int TaskbarInit(IntPtr self);
     [UnmanagedFunctionPointer(CallingConvention.StdCall,CharSet=CharSet.Unicode)] delegate int SetOverlay(IntPtr self,IntPtr hwnd,IntPtr icon,[MarshalAs(UnmanagedType.LPWStr)]string description);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
-    [DllImport("winmm.dll", CharSet=CharSet.Unicode)] static extern bool PlaySound(string path, IntPtr module, uint flags);
+    readonly System.Windows.Media.MediaPlayer messagePlayer = new System.Windows.Media.MediaPlayer();
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
     static readonly uint TaskbarReady=RegisterWindowMessage("TaskbarButtonCreated");
     protected override void WndProc(ref Message message){base.WndProc(ref message);if(message.Msg==TaskbarReady && unread>0)SetBadge(unread);}
@@ -316,7 +316,7 @@ internal class WorkspaceWindow : Form {
             foreach (var card in messages.ToArray()) card.Dispose();
             if (invitePrompt != null) invitePrompt.Dispose();
         };
-        FormClosed+=(s,e)=>{if(showWait!=null)showWait.Unregister(null);tray.Visible=false;tray.Dispose();};
+        FormClosed+=(s,e)=>{messagePlayer.Close();if(showWait!=null)showWait.Unregister(null);tray.Visible=false;tray.Dispose();};
     }
     void RestoreWorkspace(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();OpenPendingNotice();if(workspaceEnv!=null)OpenPendingMeeting(workspaceEnv);}
     void OpenWorkspace() {
@@ -681,7 +681,13 @@ internal class WorkspaceWindow : Form {
                         if(sound && msg.ContainsKey("channel") && !String.IsNullOrEmpty(Convert.ToString(msg["channel"]))) {
                             string tone=msg.ContainsKey("messageTone") ? Convert.ToString(msg["messageTone"]) : "dew";
                             if(Array.IndexOf(new[]{"dew","marimba","glass","bloom","tap","orbit"},tone)<0)tone="dew";
-                            PlaySound(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"web","chat-sounds",tone+".wav"),IntPtr.Zero,0x20003);
+                            double volume = msg.ContainsKey("messageVolume") ? Convert.ToDouble(msg["messageVolume"]) : 0.75;
+                            messagePlayer.Stop();
+                            if (volume > 0) {
+                                messagePlayer.Open(new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"web","chat-sounds",tone+".wav")));
+                                messagePlayer.Volume = Math.Min(1, volume);
+                                messagePlayer.Play();
+                            }
                             sound=false;
                         }
                         if(banner && msg.ContainsKey("channel") && !String.IsNullOrEmpty(Convert.ToString(msg["channel"]))) {

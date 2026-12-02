@@ -5,7 +5,7 @@ import {
 } from './ConnectionSettings.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { desktop } from '../native.mjs';
-import { messageSound, messageSounds, playMessageSound } from '../messageSound.mjs';
+import { messageSound, messageVolume, messageSounds, playMessageSound } from '../messageSound.mjs';
 import { ringtoneVolume, setRingtoneVolume, getMeetingRingtone, meetingRingtones, meetingSoundEnabled, ringMeeting, setMeetingRingtone, setMeetingSound } from '../meetingAudio.mjs';
 import { Btn, Label, Check, Tabs, ErrorText, useJob } from '../ui.jsx';
 import {
@@ -69,6 +69,7 @@ export default function Preferences({
     [ringtoneChoice, chooseRingtone] = useState(() => getMeetingRingtone(me.id)),
     [ringVolume, setRingVolume] = useState(() => ringtoneVolume(me.id)),
     [messageTone, chooseMessageTone] = useState(() => messageSound(me.id)),
+    [msgVolume, setMsgVolume] = useState(() => messageVolume(me.id)),
     preview = useRef(null),
     job = useJob(),
     patch = (o) => set({ ...p, ...o });
@@ -80,6 +81,7 @@ export default function Preferences({
       setMeetingRingtone(me.id, ringtoneChoice);
       setRingtoneVolume(me.id, ringVolume);
       localStorage.setItem('monexus.messageSound.' + me.id, messageTone);
+      localStorage.setItem('monexus.messageVolume.' + me.id, String(msgVolume));
       onPrefs(p);
       tell('Settings saved.');
     });
@@ -206,7 +208,10 @@ export default function Preferences({
                 {messageSounds.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               </select>
             </Label>
-            <Btn onClick={() => { preview.current?.(); preview.current = playMessageSound(messageTone); }}>Preview message sound</Btn>
+            <Label name={'Message volume · ' + Math.round(msgVolume * 100) + '%'}>
+              <input type="range" min="0" max="1" step=".01" value={msgVolume} onChange={e => setMsgVolume(Number(e.target.value))}/>
+            </Label>
+            <Btn onClick={() => { preview.current?.(); preview.current = playMessageSound(messageTone, msgVolume); }}>Preview message sound</Btn>
           </div>
           {desktop && <Check checked={p.closedInvites !== false} onChange={e => patch({closedInvites:e.target.checked})}>
             Receive meeting invitations at Windows sign-in

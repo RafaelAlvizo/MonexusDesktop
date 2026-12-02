@@ -101,13 +101,16 @@ export function FormattedBody({ message, members }) {
 }
 
 export function MessageLine({ children, actions }) {
-  const content = useRef(null), [height, setHeight] = useState(0);
+  const line = useRef(null), [beside, setBeside] = useState(false);
   useLayoutEffect(() => {
-    const el = content.current;
-    const observer = new ResizeObserver(() => setHeight(el.offsetHeight));
-    observer.observe(el);
+    const el = line.current, bubble = el.firstElementChild, bar = el.querySelector('.post-actions');
+    if (!bar) return;
+    const place = () => setBeside(el.clientWidth - bubble.offsetWidth >= bar.offsetWidth + 6);
+    place();
+    const observer = new ResizeObserver(place);
+    for (const part of [el, bubble, bar]) observer.observe(part);
     return () => observer.disconnect();
-  }, []);
-  return <div className={'chat-message-line ' + (height > 112 ? 'long' : height > 44 ? 'stacked' : '')}>
-    <div className="chat-message-content" ref={content}>{children}</div>{actions}</div>;
+  }, [!!actions]);
+  return <div ref={line} className={'chat-message-line' + (beside ? ' beside' : '')} tabIndex={actions ? 0 : undefined}>
+    <div className="chat-message-content">{children}</div>{actions}</div>;
 }

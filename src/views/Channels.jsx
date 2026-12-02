@@ -246,7 +246,7 @@ function Feed({
     [caret, setCaret] = useState(-1),
     [choice, setChoice] = useState(0),
     [reply, to] = useState(null),
-    [file, attach] = useState(null),
+    [files, setFiles] = useState([]),
     [editing, setEditing] = useState(null),
     [clearing, setClearing] = useState(false),
     [deleting, confirmDelete] = useState(null),
@@ -491,7 +491,7 @@ function Feed({
   const command = (op, p) =>
     job.run(() => api.command('channel.' + op, { channel: ch.id, ...p }));
   function post() {
-    if (!body.trim() && !file) return;
+    if (!body.trim() && !files.length) return;
     const content = trimChat(body, formats);
     if (content.formats.length > 256) {
       job.setError('Use fewer formatting changes in this message, or split it into two messages.');
@@ -501,10 +501,11 @@ function Feed({
     follow.current = true;
     onlyPins(false);
     outbox.send({ ...content, reply: reply?.id || '',
-      mentions: [...new Set(tags.map(t => t.id))] }, file);
+      mentions: [...new Set(tags.map(t => t.id))] }, files[0]);
+    for (const extra of files.slice(1)) outbox.send({ body: '', reply: reply?.id || '' }, extra);
     typingWriter.current?.clear();
     text(''); setTags([]); setFormats([]); setActiveStyles([]);
-    setCaret(-1); to(null); attach(null);
+    setCaret(-1); to(null); setFiles([]);
     composer.current?.focus();
   }
   const rosterMembers = members.filter(person => channelAllows(ch, person));
@@ -763,7 +764,15 @@ function Feed({
         )}
       </div>
       {can('post') && (
-        <div className="composer">
+        <div className="composer" onPaste={event => {
+          const clip = event.clipboardData;
+          let pasted = Array.from(clip.files);
+          if (!pasted.length) pasted = Array.from(clip.items).filter(item => item.kind === 'file').map(item => item.getAsFile()).filter(Boolean);
+          if (!pasted.length) return;
+          event.preventDefault();
+          setFiles(current => [...current, ...pasted]);
+          composer.current?.focus();
+        }}>
           {reply && (
             <button className="quoted" onClick={() => to(null)}>
               Replying to {reply.body.slice(0, 65)} ×
@@ -858,8 +867,8 @@ function Feed({
           />
           {formats.length > 0 && <div className="chat-format-preview" aria-label="Formatted preview">
             <small>Preview</small><FormattedBody message={{body, formats, mentions: tags.map(t => t.id)}} members={members}/></div>}
-          {file && <div className="chat-file-draft"><LocalFilePreview file={file}/>
-            <span>{file.name}</span><IconButton icon={X} label="Remove attachment" onClick={() => attach(null)}/></div>}
+          {files.map((file, index) => <div className="chat-file-draft" key={index}><LocalFilePreview file={file}/>
+            <span>{file.name}</span><IconButton icon={X} label="Remove attachment" onClick={() => setFiles(current => current.filter((_, i) => i !== index))}/></div>)}
           <small role="status" className="typing-indicator">
             {typingNames.length
               ? typingNames.join(', ') +
@@ -878,15 +887,15 @@ function Feed({
               Attach
               <input
                 hidden
-                type="file"
-                onChange={(e) => { attach(e.target.files[0]); e.target.value = ''; }}
+                type="file" multiple
+                onChange={(e) => { const picked = Array.from(e.target.files); setFiles(current => [...current, ...picked]); e.target.value = ''; }}
               />
             </label>
             <Btn
               kind="primary"
               icon={Send}
               title="Send (Enter). Shift+Enter for a new line."
-              disabled={!(body.trim() || file)}
+              disabled={!(body.trim() || files.length)}
               onClick={post}
             >
               Send
@@ -897,7 +906,7 @@ function Feed({
       {picker && <EmojiPicker quick={quick} reaction={!!picker.message} close={() => setPicker(null)}
         onPick={emoji => picker.message ? command('react', {id: picker.message, emoji}) : insert(emoji,picker.start,picker.end)}
         onSave={values => { localStorage.setItem('monexus.quickReactions.' + me.id, JSON.stringify(values)); setQuick(values); }}/>}
-      {artPicker && <MediaPicker initial={artPicker} select={attach} close={() => setArtPicker('')}/>}
+      {artPicker && <MediaPicker initial={artPicker} select={file => setFiles(current => [...current, file])} close={() => setArtPicker('')}/>}
       {link && <Modal title="Insert link" onClose={() => setLink(null)}>
         <form onSubmit={e => {
           e.preventDefault();

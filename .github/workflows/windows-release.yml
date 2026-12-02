@@ -10,12 +10,20 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2022
-    env:
-      MONEXUS_RELEASE_VERSION: 1.4.${{ github.run_number }}
+    outputs:
+      version: ${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Read desktop version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid desktop version.' }
+          "MONEXUS_RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+          "value=$version" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -143,7 +151,7 @@ jobs:
             throw 'Upgrade after a failed profile check did not preserve the profile and shortcut choice.'
           }
   publish:
-    needs: upgrade
+    needs: [build, upgrade]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -154,7 +162,7 @@ jobs:
       - name: Publish installer
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v1.4.${{ github.run_number }}
+          RELEASE_TAG: v${{ needs.build.outputs.version }}
         run: |
           set -eu
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
