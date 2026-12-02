@@ -1,4 +1,6 @@
-## AI assistant
-- In Settings → AI assistant, choose Temporary for 30 days or Permanent for a token with no scheduled expiration.
-- Choose Read only, Read and write, or Full access before selecting Generate token. Full access includes management and sharing tools within your workspace permissions.
-- Copy the new token into your assistant. Generating a replacement or selecting Revoke token disables the previous token.
+## AI assistant access
+- In Settings → AI assistant, choose a token lifetime and Full access, then select Generate token. Replace your previous token in your assistant to enable the new workspace controls.
+- Ask your assistant to send a direct or channel message, start a meeting, manage files, or update a board. Owners and admins can also manage roles, members, and permissions according to their workspace role.
+
+## Member names
+- Ask your assistant to find a teammate by name or email with any token. The directory returns names and IDs, and results identify the members referenced in messages, assignments, and roles.

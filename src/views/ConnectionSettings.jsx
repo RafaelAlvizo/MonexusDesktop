@@ -63,7 +63,7 @@ export function Contributions({ api, me, members, contributions }) {
 const tokenPermissions = {
   read: { label: 'Read only', detail: 'Read the boards, tickets, notes, documents, and whiteboards available to you.' },
   write: { label: 'Read and write', detail: 'Also create or edit tickets and your notes, and add document links.' },
-  full: { label: 'Full access', detail: 'Use every assistant tool your account permits, including managing boards, deleting tickets or notes, editing whiteboards, and changing sharing.' },
+  full: { label: 'Full access', detail: 'Send messages, start meetings, manage boards and files, set permissions, and manage roles and members with your current workspace permissions.' },
 };
 export function AssistantConnection({ api }) {
   const [lifetime, setLifetime] = useState(''), [permission, setPermission] = useState('');
@@ -95,9 +95,10 @@ export function AssistantConnection({ api }) {
         </Label>
       </div>
       {permission && <small>{tokenPermissions[permission].detail}</small>}
-      <small>Generating a new token revokes your previous token.</small>
-      {active && <p role="status">{tokenPermissions[currentPermission]?.label} token
+      <small>All permission levels can look up workspace members by name or ID. Generating a new token revokes your previous token.</small>
+      {active && <p role="status">{currentPermission === 'full' && !current.workspaceControl ? 'Legacy full access' : tokenPermissions[currentPermission]?.label} token
         {current.lifetime === 'permanent' ? ' · No expiration.' : ' · Expires ' + new Date(current.expires).toLocaleDateString() + '.'}</p>}
+      {active && currentPermission === 'full' && !current.workspaceControl && <small>Choose Full access and generate a replacement to enable messaging, meetings, and workspace administration.</small>}
       {token && <div className="stack">
         <Label name="Personal access token">
           <input type={reveal ? 'text' : 'password'} autoComplete="off" spellCheck={false} readOnly value={token} onFocus={e => e.target.select()} />
@@ -109,7 +110,7 @@ export function AssistantConnection({ api }) {
       </div>}
       <div className="row">
         <Btn kind="primary" disabled={job.busy || !lifetime || !permission} onClick={()=>job.run(async ()=>{
-          const result = await api.command('mcp.create',{lifetime,permission});
+          const result = await api.command('mcp.create',{lifetime,permission,workspaceControl:permission === 'full'});
           setReveal(false); setToken(result.token); status.refresh();
         })}>Generate token</Btn>
         {(token || active) && <Btn disabled={job.busy} onClick={()=>job.run(async ()=>{
