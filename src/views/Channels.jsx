@@ -17,6 +17,7 @@ import { PeoplePicker } from './Sharing.jsx';
 import { PollForm, PollResult, Roster } from './ChatTools.jsx';
 import { EmojiPicker, MediaPicker, FormatBar, FormattedBody, MessageLine, quickReactions } from './ChatControls.jsx';
 import { shiftFormats, textChange, toggleFormat, trimChat } from '../chatFormatting.mjs';
+import { conversationReactions, displayedReactions } from '../reactionQueue.mjs';
 import { conversationOutbox } from '../chatOutbox.mjs';
 import { validChatLink } from '../../functions/core/chat.mjs';
 import AttachmentPreview from './AttachmentPreview.jsx';
@@ -258,6 +259,8 @@ function Feed({
     [openedPost, setOpenedPost] = useState(null),
     job = useJob();
   const outbox = conversationOutbox(api, ch.id);
+  const reactionQueue = conversationReactions(api, ch.id);
+  const optimisticReactions = useSyncExternalStore(reactionQueue.subscribe, reactionQueue.snapshot);
   const outgoing = useSyncExternalStore(outbox.subscribe, outbox.snapshot);
   const stream = useRef(null),
     follow = useRef(true),
@@ -462,6 +465,11 @@ function Feed({
   }, [api, ch.id, olderIds, liveHistory]);
   const inboxPost = !pinned && historyState === 'ready' && openedPost && openedPost.id === inboxMessage?.id ? [openedPost] : [];
   const confirmed = new Map([...inboxPost, ...(pinned ? [] : older), ...recent].map(m => [m.id, m]));
+  useEffect(() => { reactionQueue.observe(confirmed); }, [recent, older, openedPost, pinned, reactionQueue]);
+  function react(id, emoji) {
+    const row = confirmed.get(id);
+    if (row) reactionQueue.toggle(row, emoji, tell);
+  }
   const all = [...confirmed.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
   const deliveries = new Map();
   if (!pinned) for (const item of outgoing) {
@@ -596,7 +604,9 @@ function Feed({
       >
         {all
           .filter((m) => !pinned || m.pinned)
-          .map((m, i, shown) => {
+          .map((row, i, shown) => {
+            const pending = optimisticReactions.get(row.id);
+            const m = pending ? { ...row, reactions: displayedReactions(row.reactions, pending, me.id) } : row;
             const delivery = deliveries.get(m.id);
             const person = members.find((x) => x.id === m.by);
             const previous = shown[i - 1];
@@ -645,7 +655,7 @@ function Feed({
                         {can('post') && <IconButton icon={Reply} label="Reply" onClick={() => { to(m); composer.current?.focus(); }}/>}
                         {can('react') && <>
                           {quick.map(emoji => <button className="quick-emoji" key={emoji} aria-label={'React ' + emoji}
-                            aria-pressed={!!m.reactions?.[emoji]?.[me.id]} onClick={() => command('react', { id: m.id, emoji })}>{emoji}</button>)}
+                            aria-pressed={!!m.reactions?.[emoji]?.[me.id]} onClick={() => react(m.id, emoji)}>{emoji}</button>)}
                           <IconButton icon={SmilePlus} label="More reactions" onClick={() => setPicker({ message: m.id })}/>
                         </>}
                         <IconButton icon={Ellipsis} label="More message actions" onClick={event => {
@@ -738,7 +748,7 @@ function Feed({
                             .map(([emoji,users]) => <button key={emoji} disabled={!can('react')}
                               title={Object.keys(users).map(id => members.find(person => person.id === id)?.name || 'Member').join(', ')}
                               aria-pressed={!!users[me.id]} aria-label={emoji + ', ' + Object.keys(users).length + ' reactions'}
-                              onClick={() => command('react', { id: m.id, emoji })}>{emoji} {Object.keys(users).length}</button>)}
+                              onClick={() => react(m.id, emoji)}>{emoji} {Object.keys(users).length}</button>)}
                         </div>)}
                       {media === m.id && (
                         <Attachments
@@ -904,7 +914,7 @@ function Feed({
         </div>
       )}
       {picker && <EmojiPicker quick={quick} reaction={!!picker.message} close={() => setPicker(null)}
-        onPick={emoji => picker.message ? command('react', {id: picker.message, emoji}) : insert(emoji,picker.start,picker.end)}
+        onPick={emoji => picker.message ? react(picker.message, emoji) : insert(emoji,picker.start,picker.end)}
         onSave={values => { localStorage.setItem('monexus.quickReactions.' + me.id, JSON.stringify(values)); setQuick(values); }}/>}
       {artPicker && <MediaPicker initial={artPicker} select={file => setFiles(current => [...current, file])} close={() => setArtPicker('')}/>}
       {link && <Modal title="Insert link" onClose={() => setLink(null)}>

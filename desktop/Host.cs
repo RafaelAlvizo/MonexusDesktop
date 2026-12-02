@@ -68,7 +68,7 @@ internal class WorkspaceWindow : Form {
         int bottom=area.Bottom-12;
         for(int i=messages.Count-1;i>=0;i--) {
             var card=messages[i]; bottom-=card.Height;
-            card.Location=new Point(area.Right-card.Width-12,bottom); bottom-=6;
+            card.DockAt(new Point(area.Right-card.Width-12,bottom)); bottom-=6;
         }
     }
     string notificationAccount = "";

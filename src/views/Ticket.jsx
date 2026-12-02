@@ -30,10 +30,13 @@ import {
   More,
   openLink,
 } from '../ui.jsx';
+import DescriptionField from './DescriptionField.jsx';
+import LabelSelect from './LabelSelect.jsx';
+
 function FieldLabel({ group, name, children, ...rest }) {
   const labelId = React.useId();
   if (!group) return <Label name={name} {...rest}>{children}</Label>;
-  return <div className="label"><span id={labelId}>{name}</span>
+  return <div className={rest.wide ? "label span" : "label"}><span id={labelId}>{name}</span>
     {React.cloneElement(children, { 'aria-labelledby': labelId })}</div>;
 }
 function RecordedTime({ board, ticket, 'aria-labelledby': labelId }) {
@@ -79,17 +82,10 @@ function RecordedTime({ board, ticket, 'aria-labelledby': labelId }) {
     </div>
   );
 }
-function Input({ f, v, change, disabled, people, 'aria-labelledby': labelId }) {
+function Input({ f, v, change, disabled, people, creating, 'aria-labelledby': labelId }) {
   const shared = { disabled, required: f.required, 'aria-labelledby': labelId };
   if (f.kind === 'longtext')
-    return (
-      <textarea
-        rows={4}
-        {...shared}
-        value={v ?? ''}
-        onChange={(e) => change(e.target.value)}
-      />
-    );
+    return <DescriptionField name={f.label} value={v ?? ''} change={change} disabled={disabled} initiallyEditing={creating} aria-labelledby={labelId}/>;
   if (f.kind === 'select' || f.kind === 'person')
     return (
       <select
@@ -112,20 +108,7 @@ function Input({ f, v, change, disabled, people, 'aria-labelledby': labelId }) {
       </select>
     );
   if (f.kind === 'multi')
-    return (
-      <details className="choice-menu">
-        <summary aria-labelledby={labelId}>
-          {f.options.filter(o => v?.includes(o.id)).map(o => o.label).join(', ') || 'Choose options…'}
-        </summary>
-        <div role="group" aria-labelledby={labelId}>
-          {f.options.filter(o => o.active || v?.includes(o.id)).map(o =>
-            <label key={o.id}><input type="checkbox" disabled={disabled}
-              checked={!!v?.includes(o.id)} onChange={e => change(e.target.checked
-                ? [...(v || []), o.id] : v.filter(k => k !== o.id))} />{o.label}{o.active ? '' : ' (retired)'}</label>
-          )}
-        </div>
-      </details>
-    );
+    return <LabelSelect options={f.options} value={v || []} change={change} disabled={disabled} labelId={labelId}/>;
   if (f.kind === 'check')
     return (
       <input
@@ -361,7 +344,7 @@ export default function Ticket({
                 .filter((f) => f.enabled)
                 .map((f) => (
                   <FieldLabel
-                    group={f.kind === 'multi'}
+                    group={f.kind === 'multi' || f.kind === 'longtext'}
                     key={f.key}
                     name={f.label + (f.required ? ' *' : '')}
                     wide={
@@ -377,7 +360,7 @@ export default function Ticket({
                         v={vals[f.key]}
                         change={(v) => setVals((s) => ({ ...s, [f.key]: v }))}
                         disabled={!canEdit || !allows(role, f.editRole)}
-                        people={people}
+                        creating={!initial} people={people}
                       />
                     )}
                   </FieldLabel>

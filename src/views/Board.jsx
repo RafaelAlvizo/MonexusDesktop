@@ -1,4 +1,5 @@
 import { quickMenu } from '../Navigation.jsx';
+import { DescriptionText } from './DescriptionField.jsx';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import {
   PanelsTopLeft,
@@ -350,7 +351,7 @@ export default function Board({
               </div>
               <h1>{board.name}</h1>
               {board.page?.description !== false && board.description && (
-                <p>{board.description}</p>
+                <DescriptionText value={board.description}/>
               )}
             </div>
             <div className="board-actions">

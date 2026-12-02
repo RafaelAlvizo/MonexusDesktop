@@ -1,3 +1,4 @@
+import DescriptionField from './DescriptionField.jsx';
 import React, { useState } from 'react';
 import { Plus, ArrowUp, ArrowDown, X, ChevronDown } from 'lucide-react';
 import {
@@ -154,12 +155,9 @@ export default function BoardConfig({ api, board, me, members, onClose, onSaved,
                 }
               />
             </Label>
-            <Label name="Description" wide>
-              <textarea
-                value={cfg.description}
-                onChange={(e) => patch({ description: e.target.value })}
-              />
-            </Label>
+            <div className="label span"><span>Description</span>
+              <DescriptionField initiallyEditing value={cfg.description} maxLength={400} change={description=>patch({description})}/>
+            </div>
             <Label name="Board color">
               <select
                 value={cfg.color}

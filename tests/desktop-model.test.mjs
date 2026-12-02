@@ -11,9 +11,42 @@ import {
   figmaEmbed,cleanAcl,mayContribute,
 } from '../functions/core/model.mjs';
 import { subscribeWithFallback } from '../src/realtime.mjs';
+import { conversationReactions, displayedReactions } from '../src/reactionQueue.mjs';
 import { conversationOutbox } from '../src/chatOutbox.mjs';
 import { conversationProgress, validFormat } from '../functions/core/chat.mjs';
 import { shiftFormats, textChange, toggleFormat, trimChat } from '../src/chatFormatting.mjs';
+
+test('reactions update locally, preserve other members and serialize rapid changes', async () => {
+  const requests = [];
+  const api = { uid: 'me', command: (action, payload) => new Promise(resolve => requests.push({action, payload, resolve})) };
+  const q = conversationReactions(api, 'chat'), row = {id: 'one', reactions: {'👍': {peer:true}}};
+  const displayed = () => displayedReactions(row.reactions, q.snapshot().get(row.id), api.uid)['👍'];
+  q.toggle(row, '👍', assert.fail);
+  assert.deepEqual(displayed(), {peer:true, me:true});
+  q.toggle(row, '👍', assert.fail);
+  assert.deepEqual(displayed(), {peer:true});
+  assert.equal(requests.length, 1);
+  q.observe(new Map([[row.id, {...row, reactions:{'👍':{me:true,peer:true}}}]]));
+  requests[0].resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 2);
+  requests[1].resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  q.observe(new Map([[row.id,row]]));
+  assert.equal(q.snapshot().size, 0);
+});
+
+test('a rejected reaction rolls back without resending a toggle', async () => {
+  let calls = 0, failure;
+  const api = {uid:'me', async command() { calls++; throw Error('Access changed'); }};
+  const q = conversationReactions(api,'dm');
+  q.toggle({id:'one'},'👍', e => { failure = e; });
+  assert.ok(q.snapshot().get('one').get('👍'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls,1);
+  assert.equal(q.snapshot().size,0);
+  assert.match(failure.message,/Access changed/);
+});
 
 test('a chat send appears immediately, keeps rapid posts ordered and reconciles a live echo before the response', async () => {
   const requests = [];

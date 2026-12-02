@@ -1,6 +1,6 @@
 {
   "name": "monexus-workspace",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -22,6 +22,9 @@
     "pdfjs-dist": "6.5.438",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "turndown": "^7.2.5",
     "utif2": "4.1.0"
   },
   "devDependencies": {

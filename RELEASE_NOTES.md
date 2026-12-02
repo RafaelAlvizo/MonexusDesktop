@@ -1,6 +1,8 @@
 ## Chat
-- Hover over a message or focus it with the keyboard to see reactions and actions beside the bubble or just above it. Reaction counts stay close underneath.
-- Paste a screenshot, copied media, or files into a channel or direct message. Review or remove attachments before pressing Send. Multiple files appear as separate messages.
+- Message notifications now slide into view as rounded cards and disappear after five seconds. A card stays open while you write a quick reply.
+- Add or remove a reaction in a channel or direct message and see your choice immediately while it syncs.
 
-## Notifications
-- Message tones now start slightly louder. In Settings under Notifications, adjust Message volume, preview the sound, and save your setting for this device.
+## Boards
+- Paste Markdown or formatted text into a ticket description. Use the formatting controls for headings, bold, italics, and lists, or choose Preview to see the result.
+- Descriptions grow as you write and open fully formatted. Choose Minimize or Expand to change how much you see.
+- Open Labels to choose multiple labels from a compact dropdown in the ticket.

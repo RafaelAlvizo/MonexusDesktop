@@ -4,14 +4,14 @@ import { newId } from '../../functions/core/model.mjs';
 import { Avatar, ErrorText, useJob } from '../ui.jsx';
 
 export function ChatAlert({ notice, person, close, open, reply }) {
-  const [body,setBody] = useState(''), [hovered,hover] = useState(false), [focused,focus] = useState(false), job=useJob();
+  const [body,setBody] = useState(''), [focused,focus] = useState(false), job=useJob();
   const messageId=useRef(newId('msg')), dismiss=useRef(close);
   dismiss.current=close;
   useEffect(() => {
-    if (hovered || focused || body || job.busy || job.error) return;
-    const timer=setTimeout(() => dismiss.current(),14000); return () => clearTimeout(timer);
-  },[hovered,focused,body,job.busy,job.error]);
-  return <article className="chat-alert" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+    if (focused || body || job.busy || job.error) return;
+    const timer=setTimeout(() => dismiss.current(),5000); return () => clearTimeout(timer);
+  },[focused,body,job.busy,job.error]);
+  return <article className={'chat-alert' + (focused || body || job.busy || job.error ? ' replying' : '')}>
     <button className="chat-alert-open" onClick={() => {open();close();}}>
       <Avatar person={person || {name:notice.title}}/><span><strong>{notice.title}</strong><small>{notice.body}</small></span>
     </button><button className="chat-alert-dismiss" aria-label="Dismiss message" onClick={close}><X size={15}/></button>
