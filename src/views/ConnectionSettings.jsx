@@ -60,79 +60,67 @@ export function Contributions({ api, me, members, contributions }) {
     </section>
   );
 }
+const tokenPermissions = {
+  read: { label: 'Read only', detail: 'Read the boards, tickets, notes, documents, and whiteboards available to you.' },
+  write: { label: 'Read and write', detail: 'Also create or edit tickets and your notes, and add document links.' },
+  full: { label: 'Full access', detail: 'Use every assistant tool your account permits, including managing boards, deleting tickets or notes, editing whiteboards, and changing sharing.' },
+};
 export function AssistantConnection({ api }) {
-  const [write, allowWrite] = useState(false);
-  const [token, set] = useState(''),
-    job = useJob(),
-    status = useLoad(() => api.command('mcp.status'), [api]);
+  const [lifetime, setLifetime] = useState(''), [permission, setPermission] = useState('');
+  const [token, setToken] = useState(''), [reveal, setReveal] = useState(false);
+  const job = useJob(), status = useLoad(() => api.command('mcp.status'), [api]);
+  const current = status.data;
+  const active = current?.active ?? (current?.expires > Date.now());
+  const currentPermission = current?.permission || (current?.write ? 'write' : 'read');
   return (
     <section className="panel stack">
       <h2>Connect an AI assistant</h2>
-      <p>
-        In your assistant’s MCP settings, add a remote Streamable HTTP server
-        with the address below. Use your personal token as a Bearer
-        authorization header.
-      </p>
+      <p>In your assistant’s MCP settings, add this remote Streamable HTTP server and use your personal token as a Bearer authorization header.</p>
       <Label name="MCP server URL">
-        <input readOnly value={api.mcpUrl} onFocus={(e) => e.target.select()} />
+        <input readOnly value={api.mcpUrl} onFocus={e => e.target.select()} />
       </Label>
-      <small>
-        The assistant can read your accessible boards, tickets, notes, documents
-        and whiteboards. A token lasts 30 days. Generating a new token revokes
-        the previous one.
-      </small>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={write}
-          onChange={(e) => allowWrite(e.target.checked)}
-        />
-        Allow the next token to create or edit my notes and tickets and add
-        document links
-      </label>
-      {token && (
-        <Label name="Personal access token">
-          <input readOnly value={token} onFocus={(e) => e.target.select()} />
+      <div className="form-grid">
+        <Label name="Token lifetime">
+          <select value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={job.busy}>
+            <option value="" disabled>Choose a lifetime…</option>
+            <option value="temporary">Temporary · 30 days</option>
+            <option value="permanent">Permanent · until revoked</option>
+          </select>
         </Label>
-      )}
-      {status.data?.expires > Date.now() && (
-        <p>
-          {status.data.write ? 'Read and write' : 'Read-only'} token expires{' '}
-          {new Date(status.data.expires).toLocaleDateString()}.
-        </p>
-      )}
-      <div className="row">
-        <Btn
-          kind="primary"
-          disabled={job.busy}
-          onClick={() =>
-            job.run(async () => {
-              set((await api.command('mcp.create', { write })).token);
-              status.refresh();
-            })
-          }
-        >
-          Generate token
-        </Btn>
-        {(token || status.data?.expires > Date.now()) && (
-          <Btn
-            disabled={job.busy}
-            onClick={() =>
-              job.run(async () => {
-                await api.command('mcp.revoke');
-                set('');
-                status.refresh();
-              })
-            }
-          >
-            Revoke token
-          </Btn>
-        )}
+        <Label name="Token permissions">
+          <select value={permission} onChange={e=>setPermission(e.target.value)} disabled={job.busy}>
+            <option value="" disabled>Choose permissions…</option>
+            {Object.entries(tokenPermissions).map(([key,choice])=><option key={key} value={key}>{choice.label}</option>)}
+          </select>
+        </Label>
       </div>
-      <ErrorText error={job.error || status.error} />
+      {permission && <small>{tokenPermissions[permission].detail}</small>}
+      <small>Generating a new token revokes your previous token.</small>
+      {active && <p role="status">{tokenPermissions[currentPermission]?.label} token
+        {current.lifetime === 'permanent' ? ' · No expiration.' : ' · Expires ' + new Date(current.expires).toLocaleDateString() + '.'}</p>}
+      {token && <div className="stack">
+        <Label name="Personal access token">
+          <input type={reveal ? 'text' : 'password'} autoComplete="off" spellCheck={false} readOnly value={token} onFocus={e => e.target.select()} />
+        </Label>
+        <div className="row">
+          <Btn onClick={()=>job.run(()=>navigator.clipboard.writeText(token))}>Copy token</Btn>
+          <Btn aria-pressed={reveal} onClick={()=>setReveal(!reveal)}>{reveal ? 'Hide token' : 'Show token'}</Btn>
+        </div>
+      </div>}
+      <div className="row">
+        <Btn kind="primary" disabled={job.busy || !lifetime || !permission} onClick={()=>job.run(async ()=>{
+          const result = await api.command('mcp.create',{lifetime,permission});
+          setReveal(false); setToken(result.token); status.refresh();
+        })}>Generate token</Btn>
+        {(token || active) && <Btn disabled={job.busy} onClick={()=>job.run(async ()=>{
+          await api.command('mcp.revoke'); setToken(''); setReveal(false); status.refresh();
+        })}>Revoke token</Btn>}
+      </div>
+      <ErrorText error={job.error || status.error}/>
     </section>
   );
 }
+
 export async function profileImage(file) {
   if (
     !file ||
