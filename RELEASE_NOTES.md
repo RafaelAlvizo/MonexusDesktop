@@ -1,6 +1,3 @@
-## Desktop updates
-- Monexus checks for updates when you open the app and while it’s running. Select **Install update** when prompted, or **Later** to see the reminder next time you open Monexus.
-
-## Plugin library
-- Browse smaller plugin cards and open **Plugin details** for settings and quick actions.
-- Performance Buddy was updated.
+## Chat
+- In channels and direct messages, your message appears as soon as you press Send. A small “sending...” label stays until Monexus confirms it, and you can type your next message right away.
+- If a send fails, choose Retry beneath the message. Attachments show upload progress on the message they belong to.

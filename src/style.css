@@ -1439,6 +1439,10 @@ details > .form-grid {
 }
 .post-actions button:focus-visible { outline:2px solid var(--accent); }
 .reaction-counts {display:flex;flex-wrap:wrap;gap:4px;margin:3px 0 0 32px;}
+.message-delivery {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:2px 0 0 36px;color:var(--dim);font-size:11px;}
+.message-delivery button {padding:2px 4px;color:var(--accent);text-decoration:underline;}
+.outgoing-file svg {vertical-align:middle;}
+.outgoing-file img {display:block;max-width:min(190px,100%);max-height:160px;object-fit:contain;border-radius:8px;}
 .reaction-counts button {border:1px solid var(--line);border-radius:12px;padding:2px 8px;font-size:12px;}
 .reaction-counts [aria-pressed=true] {border-color:var(--accent);background:var(--tint);}
 .chat-formatbar,.emoji-slots,.chat-media-tabs,.chat-file-draft {display:flex;align-items:center;gap:4px;flex-wrap:wrap;}

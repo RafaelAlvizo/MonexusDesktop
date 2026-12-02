@@ -11,8 +11,54 @@ import {
   figmaEmbed,cleanAcl,mayContribute,
 } from '../functions/core/model.mjs';
 import { subscribeWithFallback } from '../src/realtime.mjs';
+import { conversationOutbox } from '../src/chatOutbox.mjs';
 import { conversationProgress, validFormat } from '../functions/core/chat.mjs';
 import { shiftFormats, textChange, toggleFormat, trimChat } from '../src/chatFormatting.mjs';
+
+test('a chat send appears immediately, keeps rapid posts ordered and reconciles a live echo before the response', async () => {
+  const requests = [];
+  const api = {uid:'member', command: (op, payload) => new Promise((resolve,reject) => requests.push({payload,resolve,reject}))};
+  const out = conversationOutbox(api,'dm'), tick = () => new Promise(resolve => setImmediate(resolve));
+  out.send({body:'One'}); out.send({body:'Two'});
+  assert.deepEqual(out.snapshot().map(r => [r.message.body,r.phase]), [['One','sending'],['Two','sending']]);
+  await tick();
+  assert.equal(requests.length,1);
+  const first = {...requests[0].payload,by:api.uid,at:100};
+  out.observe([first]);
+  await tick();
+  assert.equal(requests.length,2);
+  requests[0].reject(Error('Late response')); requests[1].resolve();
+  await tick();
+  assert.equal(conversationOutbox(api,'dm'),out);
+  assert.deepEqual(out.snapshot().map(r => r.phase),['sent']);
+  assert.deepEqual(conversationOutbox(api,'other').snapshot(),[]);
+  out.observe([first,{...requests[1].payload,by:api.uid}]);
+  assert.deepEqual(out.snapshot(),[]);
+});
+
+test('retry uses the original post ID and a failed file finalization retries only finalization', async () => {
+  let posts = 0, uploads = 0, storedId;
+  const ids = [], tick = () => new Promise(resolve => setImmediate(resolve));
+  const api = { uid:'me', async command(op,p) {
+    if (op === 'file.finish') { assert.equal(p.id,storedId); return; }
+    ids.push(p.id);
+    if (++posts === 1) throw Error('Offline');
+  }, async upload(scope,file,progress,task,id,stored) {
+    uploads++; storedId=id; progress(100); stored(); throw Error('Response lost');
+  }};
+  const out = conversationOutbox(api,'channel');
+  out.send({body:'Photo'}, {name:'image.png'});
+  const id = out.snapshot()[0].message.id;
+  await tick();
+  assert.equal(out.snapshot()[0].phase,'failed');
+  out.retry(id); out.retry(id);
+  await tick();
+  assert.deepEqual(ids,[id,id]);
+  assert.equal(out.snapshot()[0].phase,'uploadFailed');
+  out.observe([{id,by:api.uid}]); out.retry(id);
+  await tick();
+  assert.equal(uploads,1); assert.deepEqual(out.snapshot(),[]);
+});
 
 test('read receipts retain concurrent and out-of-order messages until their position is opened', () => {
   let state = { latest: '02', unread: true };

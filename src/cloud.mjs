@@ -92,14 +92,14 @@ async function getWorkspace(user) {
         '.',
     );
   }
-  const command = async (action, p = {}) =>
-    (
-      await c.httpsCallable(
-        calls,
-        action.startsWith('vault.') ? 'vault' : 'workspace',
-        { timeout: action === 'channel.history' || action.startsWith('presence.') ? 15000 : 300000 },
-      )({ action, p })
-    ).data;
+  const command = async (action, p = {}) => {
+    if (auth.currentUser?.uid !== uid) throw Error('This workspace session has ended.');
+    let timeout = 300000;
+    if (action === 'channel.post') timeout = 30000;
+    if (action === 'channel.history' || action.startsWith('presence.')) timeout = 15000;
+    const call = c.httpsCallable(calls, action.startsWith('vault.') ? 'vault' : 'workspace', { timeout });
+    return (await call({ action, p })).data;
+  };
   const endpoint = local
     ? 'http://127.0.0.1:5001/' + projectId + '/us-central1/'
     : 'https://us-central1-' + projectId + '.cloudfunctions.net/';
@@ -667,7 +667,7 @@ async function getWorkspace(user) {
         release().catch(() => {});
       };
     },
-    async upload(scope, file, onProgress, onTask, key = 'f_' + crypto.randomUUID()) {
+    async upload(scope, file, onProgress, onTask, key = 'f_' + crypto.randomUUID(), onStored) {
       const mime = file.type || 'application/octet-stream';
       const path = await command('file.start', {
         id: key,
@@ -690,6 +690,7 @@ async function getWorkspace(user) {
           ok,
         ),
       );
+      onStored?.();
       await command('file.finish', { id: key });
       return key;
     },

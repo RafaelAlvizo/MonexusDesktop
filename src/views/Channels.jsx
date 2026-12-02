@@ -17,9 +17,10 @@ import { PeoplePicker } from './Sharing.jsx';
 import { PollForm, PollResult, Roster } from './ChatTools.jsx';
 import { EmojiPicker, MediaPicker, FormatBar, FormattedBody, MessageLine, quickReactions } from './ChatControls.jsx';
 import { shiftFormats, textChange, toggleFormat, trimChat } from '../chatFormatting.mjs';
+import { conversationOutbox } from '../chatOutbox.mjs';
 import { validChatLink } from '../../functions/core/chat.mjs';
 import AttachmentPreview from './AttachmentPreview.jsx';
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useRef, useSyncExternalStore } from 'react';
 import {
   Plus,
   Hash,
@@ -173,6 +174,17 @@ function PersonIcon({ person, state = 'Offline' }) {
   );
 }
 
+function LocalFilePreview({ file }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!file.type.startsWith('image/')) { setUrl(''); return; }
+    const next = URL.createObjectURL(file);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [file]);
+  return url ? <img src={url} alt=""/> : null;
+}
+
 function MessageMedia({ api, channel, message }) {
   const files = useLoad(
     () =>
@@ -230,8 +242,6 @@ function Feed({
     [picker, setPicker] = useState(null),
     [quick, setQuick] = useState(() => quickReactions(me.id)),
     [artPicker, setArtPicker] = useState(''),
-    [previewUrl, setPreviewUrl] = useState(''),
-    [failedUpload, setFailedUpload] = useState(null),
     [tags, setTags] = useState(initialDraft?.tags || []),
     [caret, setCaret] = useState(-1),
     [choice, setChoice] = useState(0),
@@ -246,8 +256,9 @@ function Feed({
     [historyAttempt, retryHistory] = useState(0),
     [liveHistory, setLiveHistory] = useState(false),
     [openedPost, setOpenedPost] = useState(null),
-    [progress, setProgress] = useState(0),
     job = useJob();
+  const outbox = conversationOutbox(api, ch.id);
+  const outgoing = useSyncExternalStore(outbox.subscribe, outbox.snapshot);
   const stream = useRef(null),
     follow = useRef(true),
     openedElement = useRef(null),
@@ -264,11 +275,6 @@ function Feed({
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
   }, [me.id]);
-  useEffect(() => {
-    const url = file?.type.startsWith('image/') ? URL.createObjectURL(file) : '';
-    setPreviewUrl(url);
-    return () => { if (url) URL.revokeObjectURL(url); };
-  }, [file]);
   const query =
     caret < 0 ? null : body.slice(0, caret).match(/(?:^|\s)@([^@\s]*)$/u);
   const candidates = query
@@ -384,10 +390,6 @@ function Feed({
       document.removeEventListener('visibilitychange', acknowledge);
     };
   }, [api, ch.id, latest, pinned, historyState]);
-  useEffect(() => {
-    if (follow.current && stream.current)
-      stream.current.scrollTop = stream.current.scrollHeight;
-  }, [latest]);
   const [pinLimit, setPinLimit] = useState(50);
   useEffect(() => {
     setHistoryState('loading');
@@ -459,12 +461,18 @@ function Feed({
     return () => offs.forEach((off) => off());
   }, [api, ch.id, olderIds, liveHistory]);
   const inboxPost = !pinned && historyState === 'ready' && openedPost && openedPost.id === inboxMessage?.id ? [openedPost] : [];
-  const all = [
-      ...new Map(
-        [...inboxPost, ...(pinned ? [] : older), ...recent].map((m) => [m.id, m]),
-      ).values(),
-    ].sort((a, b) => a.at - b.at),
-    can = (k) => channelAllows(ch, me, k);
+  const confirmed = new Map([...inboxPost, ...(pinned ? [] : older), ...recent].map(m => [m.id, m]));
+  const all = [...confirmed.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  const deliveries = new Map();
+  if (!pinned) for (const item of outgoing) {
+    deliveries.set(item.message.id, item);
+    if (!confirmed.has(item.message.id)) all.push(item.message);
+  }
+  useLayoutEffect(() => {
+    if (follow.current && stream.current) stream.current.scrollTop = stream.current.scrollHeight;
+  }, [all.at(-1)?.id]);
+  useEffect(() => { if (!pinned) outbox.observe(recent); }, [recent, pinned, outbox]);
+  const can = (k) => channelAllows(ch, me, k);
   const hasTarget = [...older, ...recent].some(post => post.id === inboxMessage?.id);
   useEffect(() => {
     if (!inboxMessage || pinned || hasTarget || historyState !== 'ready') return;
@@ -482,32 +490,23 @@ function Feed({
   }, [inboxMessage, historyState, openedPost, hasTarget]);
   const command = (op, p) =>
     job.run(() => api.command('channel.' + op, { channel: ch.id, ...p }));
-  const post = () =>
-    job.run(async () => {
-      const key = newId('msg');
-      await api.command('channel.post', {
-        channel: ch.id,
-        id: key,
-        ...trimChat(body, formats),
-        reply: reply?.id || '',
-        mentions: [...new Set(tags.map((t) => t.id))],
-        hasMedia: !!file,
-      });
-      typingWriter.current?.clear();
-      follow.current = true;
-      text((current) => (current === body ? '' : current));
-      composer.current?.focus();
-      setTags([]);
-      setFormats([]); setActiveStyles([]);
-      setCaret(-1);
-      to(null);
-      if (file) {
-        attach(null);
-        const scope = { kind: 'channel', container: ch.id, item: key };
-        try { await api.upload(scope, file, setProgress); }
-        catch (error) { setFailedUpload({scope, file}); throw error; }
-      }
-    });
+  function post() {
+    if (!body.trim() && !file) return;
+    const content = trimChat(body, formats);
+    if (content.formats.length > 256) {
+      job.setError('Use fewer formatting changes in this message, or split it into two messages.');
+      return;
+    }
+    job.setError('');
+    follow.current = true;
+    onlyPins(false);
+    outbox.send({ ...content, reply: reply?.id || '',
+      mentions: [...new Set(tags.map(t => t.id))] }, file);
+    typingWriter.current?.clear();
+    text(''); setTags([]); setFormats([]); setActiveStyles([]);
+    setCaret(-1); to(null); attach(null);
+    composer.current?.focus();
+  }
   const rosterMembers = members.filter(person => channelAllows(ch, person));
   const peer = ch.kind === 'direct' && rosterMembers.find(person => person.id !== me.id);
   return (
@@ -597,6 +596,7 @@ function Feed({
         {all
           .filter((m) => !pinned || m.pinned)
           .map((m, i, shown) => {
+            const delivery = deliveries.get(m.id);
             const person = members.find((x) => x.id === m.by);
             const previous = shown[i - 1];
             const grouped = !pinned && previous?.by === m.by && m.at - previous.at < 5 * 60000 &&
@@ -640,7 +640,7 @@ function Feed({
                     <p className="deleted-post">Message deleted</p>
                   ) : (
                     <>
-                      <MessageLine actions={<div className="post-actions" role="toolbar" aria-label="Message actions">
+                      <MessageLine actions={!delivery && <div className="post-actions" role="toolbar" aria-label="Message actions">
                         {can('post') && <IconButton icon={Reply} label="Reply" onClick={() => { to(m); composer.current?.focus(); }}/>}
                         {can('react') && <>
                           {quick.map(emoji => <button className="quick-emoji" key={emoji} aria-label={'React ' + emoji}
@@ -683,7 +683,7 @@ function Feed({
                         <PollResult
                           poll={m.poll}
                           me={me}
-                          enabled={channelAllows(ch, me, 'react')}
+                          enabled={!delivery && can('react')}
                           vote={(choice) =>
                             job.run(() =>
                               api.command('channel.vote', {
@@ -695,7 +695,9 @@ function Feed({
                           }
                         />
                       )}
-                      {m.hasMedia && media !== m.id && (
+                      {delivery?.file && <div className="outgoing-file"><LocalFilePreview file={delivery.file}/>
+                        <small><Paperclip size={14}/> {delivery.file.name}</small></div>}
+                      {m.hasMedia && !delivery?.file && media !== m.id && (
                         <MessageMedia api={api} channel={ch.id} message={m} />
                       )}
                       {(m.mentions || [])
@@ -720,6 +722,15 @@ function Feed({
                         </button>
                       ))}
                       </MessageLine>
+                      {delivery && delivery.phase !== 'sent' && <div className="message-delivery">
+                        <span role="status">{({sending:'sending...', uploading:'Uploading ' + delivery.progress + '%',
+                          failed:'Not sent', uploadFailed:'Attachment upload failed'})[delivery.phase]}</span>
+                        {(delivery.phase === 'failed' || delivery.phase === 'uploadFailed') && <>
+                          {delivery.error && <small>{delivery.error}</small>}
+                          <button onClick={() => outbox.retry(m.id)}>Retry</button>
+                          {delivery.phase === 'failed' && <button onClick={() => outbox.dismiss(m.id)}>Dismiss</button>}
+                        </>}
+                      </div>}
                       {Object.entries(m.reactions || {}).some(([,users]) => Object.keys(users).length > 0) && (
                         <div className="reaction-counts" aria-label="Message reactions">
                           {Object.entries(m.reactions).filter(([,users]) => Object.keys(users).length > 0)
@@ -827,12 +838,11 @@ function Feed({
                 !e.nativeEvent.isComposing
               ) {
                 e.preventDefault();
-                if (!job.busy && (body.trim() || file)) post();
+                post();
               }
             }}
             value={body}
             maxLength={8000}
-            readOnly={job.busy}
             onSelect={(e) => {
               setSelection([e.currentTarget.selectionStart,e.currentTarget.selectionEnd]);
               if (
@@ -848,12 +858,8 @@ function Feed({
           />
           {formats.length > 0 && <div className="chat-format-preview" aria-label="Formatted preview">
             <small>Preview</small><FormattedBody message={{body, formats, mentions: tags.map(t => t.id)}} members={members}/></div>}
-          {file && <div className="chat-file-draft">{previewUrl && <img src={previewUrl} alt=""/>}
-            <span>{file.name}</span><IconButton icon={X} label="Remove attachment" onClick={() => attach(null)} disabled={job.busy}/></div>}
-          {failedUpload && <div className="row"><small>Upload interrupted · {failedUpload.file.name}</small>
-            <Btn disabled={job.busy} onClick={() => job.run(async () => {
-              await api.upload(failedUpload.scope, failedUpload.file, setProgress); setFailedUpload(null);
-            })}>Retry upload</Btn></div>}
+          {file && <div className="chat-file-draft"><LocalFilePreview file={file}/>
+            <span>{file.name}</span><IconButton icon={X} label="Remove attachment" onClick={() => attach(null)}/></div>}
           <small role="status" className="typing-indicator">
             {typingNames.length
               ? typingNames.join(', ') +
@@ -873,17 +879,17 @@ function Feed({
               <input
                 hidden
                 type="file"
-                onChange={(e) => attach(e.target.files[0])}
+                onChange={(e) => { attach(e.target.files[0]); e.target.value = ''; }}
               />
             </label>
             <Btn
               kind="primary"
               icon={Send}
               title="Send (Enter). Shift+Enter for a new line."
-              disabled={job.busy || !(body.trim() || file)}
+              disabled={!(body.trim() || file)}
               onClick={post}
             >
-              {job.busy && progress ? 'Uploading ' + progress + '%' : 'Send'}
+              Send
             </Btn>
           </div>
         </div>
@@ -920,13 +926,12 @@ function Feed({
       {poll && (
         <PollForm
           close={() => makePoll(false)}
-          submit={async (body, options) => {
-            await api.command('channel.post', {
-              id: newId('msg'),
-              channel: ch.id,
-              body,
-              options,
-            });
+          submit={(body, options) => {
+            const choices = options.map(option => option.trim());
+            if (!body.trim() || choices.some(option => !option)) throw Error('Enter a question and fill in each choice.');
+            if (new Set(choices.map(option => option.toLowerCase())).size !== choices.length) throw Error('Poll choices must be different.');
+            follow.current = true; onlyPins(false);
+            outbox.send({body: body.trim(), options: choices});
             makePoll(false);
           }}
         />
