@@ -26,6 +26,7 @@ import Call from './Call.jsx';
 import Recordings from './Recordings.jsx';
 import { TranscriptArchive } from './Transcriptions.jsx';
 import { getMeetingRingtone, ringtoneVolume, meetingSoundEnabled, ringMeeting } from '../meetingAudio.mjs';
+import { meetingPreference, rememberMeetingPreference } from '../meetingPreferences.mjs';
 
 const minute = 60000,
   dayKey = (d) =>
@@ -45,6 +46,8 @@ const localInput = (d) =>
 function Plan({ api, me, members, context, close, created }) {
   const meeting = context.meeting, channel = context.ch,
     instant = context.mode === 'now';
+  const durationKey = instant ? 'instantDuration' : 'scheduledDuration';
+  const originalDuration = meeting?.end == null ? '' : String((meeting.end - meeting.start) / minute);
   const first = new Date(meeting?.start ?? Date.now() + 30 * minute);
   first.setSeconds(0, 0);
   if (context.day && context.day > dayKey(first)) {
@@ -60,8 +63,8 @@ function Plan({ api, me, members, context, close, created }) {
         : instant ? me.name + '’s meeting' : ''),
     ),
     [start, setStart] = useState(localInput(first)),
-    [duration, length] = useState(meeting ? (meeting.end == null ? '' : String((meeting.end-meeting.start)/minute)) : instant ? '' : '60'),
-    [auto, admission] = useState(meeting ? meeting.auto : true),
+    [duration, length] = useState(() => meeting ? originalDuration : meetingPreference(me.id, durationKey, instant ? '' : '60')),
+    [auto, admission] = useState(() => meeting ? meeting.auto : meetingPreference(me.id, 'autoAdmit', true)),
     [invited, invite] = useState(() => meeting?.invited.filter(uid => uid !== me.id) || []),
     [query, search] = useState(''),
     [guestType, typeGuests] = useState('People'),
@@ -111,6 +114,8 @@ function Plan({ api, me, members, context, close, created }) {
               const room = meeting
                 ? await api.command('meeting.update', { ...fields, id: meeting.id, rev: meeting.rev || 0, upcomingOnly: true })
                 : await api.command('meeting.create', { ...fields, id: key.current, channel: channel?.id || '', instant });
+              if (!meeting || duration !== originalDuration) rememberMeetingPreference(me.id, durationKey, duration);
+              if (!meeting || auto !== meeting.auto) rememberMeetingPreference(me.id, 'autoAdmit', auto);
               if (popup) popup.open();
               await created(room);
             } catch (e) {

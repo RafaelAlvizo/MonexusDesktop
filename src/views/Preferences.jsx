@@ -77,9 +77,6 @@ export default function Preferences({
   const save = () =>
     job.run(async () => {
       await api.command('profile.save', { name, prefs: p, photo });
-      setMeetingSound(me.id, 'ringtone', ringtone);
-      setMeetingRingtone(me.id, ringtoneChoice);
-      setRingtoneVolume(me.id, ringVolume);
       localStorage.setItem('monexus.messageSound.' + me.id, messageTone);
       localStorage.setItem('monexus.messageVolume.' + me.id, String(msgVolume));
       onPrefs(p);
@@ -216,21 +213,32 @@ export default function Preferences({
           {desktop && <Check checked={p.closedInvites !== false} onChange={e => patch({closedInvites:e.target.checked})}>
             Receive meeting invitations at Windows sign-in
           </Check>}
-          <Check checked={ringtone} onChange={e => setRingtone(e.target.checked)}>
+          <Check checked={ringtone} onChange={e => {
+            setRingtone(e.target.checked);
+            setMeetingSound(me.id, 'ringtone', e.target.checked);
+            if (!e.target.checked) preview.current?.();
+          }}>
             Ring for incoming calls and meeting starts on this device
           </Check>
           <div className="row wrap">
             <Label name={'Ringtone volume · ' + Math.round(ringVolume * 100) + '%'}>
-              <input type="range" min="0" max="1" step=".01" value={ringVolume} onChange={e => setRingVolume(Number(e.target.value))} />
+              <input type="range" min="0" max="1" step=".01" value={ringVolume} onChange={e => {
+                const level = Number(e.target.value);
+                setRingVolume(level);
+                setRingtoneVolume(me.id, level);
+              }} />
             </Label>
             <Label name="Meeting ringtone">
-              <select value={ringtoneChoice} onChange={e => chooseRingtone(e.target.value)}>
+              <select value={ringtoneChoice} onChange={e => {
+                chooseRingtone(e.target.value);
+                setMeetingRingtone(me.id, e.target.value);
+              }}>
                 {meetingRingtones.map(tone => <option key={tone.id} value={tone.id}>{tone.name}</option>)}
               </select>
             </Label>
             <Btn onClick={() => {
               preview.current?.();
-              preview.current = ringMeeting(4700, ringtoneChoice, ringVolume);
+              preview.current = ringMeeting(null, ringtoneChoice, ringVolume);
             }}>Preview ringtone</Btn>
           </div>
           <div className="form-grid">

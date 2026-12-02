@@ -1,6 +1,8 @@
+import { capturePreferredDevice } from './meetingPreferences.mjs';
+
 // Keep the physical camera separate from the optional processed WebRTC track.
-export function callVideo({ devices, picker, send, sendAudio = async () => {}, protect, changed, failed, initialEffect = { mode:'none' }, processCamera }) {
-  let current = null, source = '', deviceId = '', restoreCamera = false;
+export function callVideo({ devices, picker, send, sendAudio = async () => {}, protect, changed, failed, initialDeviceId = '', initialEffect = { mode:'none' }, processCamera }) {
+  let current = null, source = '', deviceId = initialDeviceId, restoreCamera = false;
   let effect = initialEffect, pending = Promise.resolve();
   let privacy, pickerGeneration = 0;
   const lifetime = new AbortController();
@@ -66,7 +68,7 @@ export function callVideo({ devices, picker, send, sendAudio = async () => {}, p
     privacy = null;
     await sendAudio(null);
     if (restore && !stopped()) {
-      try { await replace(await capture(deviceId), 'camera'); return; }
+      try { await replace(await capturePreferredDevice(deviceId, capture), 'camera'); return; }
       catch (error) { await replace(null, ''); throw error; }
     }
     await replace(null, '');
@@ -75,7 +77,7 @@ export function callVideo({ devices, picker, send, sendAudio = async () => {}, p
     camera: () => queue(async () => {
       if (source === 'screen') return;
       if (source === 'camera') await replace(null, '');
-      else await replace(await capture(deviceId), 'camera');
+      else await replace(await capturePreferredDevice(deviceId, capture), 'camera');
     }),
     select: id => queue(async () => {
       if (source === 'camera' && id !== deviceId) await replace(await capture(id), 'camera');

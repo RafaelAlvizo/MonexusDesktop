@@ -4,6 +4,7 @@ import { transcriptFile } from '../src/transcriptFile.mjs';
 import { attachmentType, identifyPreview } from '../src/attachmentTypes.mjs';
 import { boundsOf, resizeFromCorner } from '../src/whiteboardGeometry.mjs';
 import { callVideo } from '../src/callVideo.mjs';
+import { capturePreferredDevice } from '../src/meetingPreferences.mjs';
 import { displayPicker } from '../src/displayPicker.mjs';
 import {
   boardTemplate, withPause, updateTicketTimer, inboxSection, deliveryFor, defaultPrefs,
@@ -157,6 +158,23 @@ test('whiteboard resizing anchors the opposite corner and supports legacy shapes
   assert.deepEqual(resizeFromCorner(vertical, 'ne', 65, -25).points, [[5, -25], [5, 35]]);
 });
 
+test('restoring a missing device falls back once and keeps permission and processing errors visible', async () => {
+  const calls = [];
+  const missing = Object.assign(new Error('Disconnected'), { name: 'OverconstrainedError', constraint: 'deviceId' });
+  const capture = async id => {
+    calls.push(id);
+    if (id) throw missing;
+    return 'system stream';
+  };
+  assert.equal(await capturePreferredDevice('headset', capture), 'system stream');
+  assert.deepEqual(calls, ['headset', '']);
+  for (const error of [new DOMException('Denied', 'NotAllowedError'), { ...missing, constraint: 'noiseSuppression' }]) {
+    const tried = [];
+    await assert.rejects(capturePreferredDevice('headset', async id => { tried.push(id); throw error; }), e => e === error);
+    assert.deepEqual(tried, ['headset']);
+  }
+});
+
 test('a cancelled share keeps the camera and closing during capture releases the late stream', async () => {
   const track = () => ({readyState:'live', stop() { this.readyState='ended'; }});
   const stream = t => ({getTracks:()=>[t], getVideoTracks:()=>[t]});
@@ -186,10 +204,14 @@ test('background changes reuse the camera and restore the selected effect after 
     const track = {name, readyState:'live', getSettings:()=>({displaySurface:'window'}), stop() { this.readyState='ended'; }};
     return {getTracks:()=>[track], getVideoTracks:()=>[track]};
   }
-  const cameras = [], outputs = [], sent = [];
+  const cameras = [], outputs = [], sent = [], requestedDevices = [];
   const call = callVideo({
+    initialDeviceId: 'usb-camera',
     devices: {
-      getUserMedia: async () => { const raw=stream('camera'); cameras.push(raw); return raw; },
+      getUserMedia: async ({video}) => {
+        requestedDevices.push(video.deviceId.exact);
+        const raw=stream('camera'); cameras.push(raw); return raw;
+      },
       getDisplayMedia: async () => stream('screen'),
     },
     send: async track => { sent.push(track?.name); }, changed() {}, failed: assert.fail,
@@ -212,6 +234,7 @@ test('background changes reuse the camera and restore the selected effect after 
   assert.equal(cameras[0].getTracks()[0].readyState,'ended');
   await call.share();
   assert.equal(cameras.length,2);
+  assert.deepEqual(requestedDevices, ['usb-camera', 'usb-camera']);
   await call.background({mode:'none'});
   assert.deepEqual(sent,['blur','image','image','screen','image','camera']);
   call.close();

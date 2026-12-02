@@ -1,6 +1,6 @@
 {
   "name": "Monexus Workspace",
-  "version": "1.5.6",
+  "version": "1.5.7",
   "transport": "streamable-http",
   "endpoint": "https://us-central1-monexus-main-db.cloudfunctions.net/assistantMcp",
   "authentication": "Bearer personal access token",

@@ -16,6 +16,7 @@ import { prepareAudioRecording, offerRecording, recordingDestination, saveRecord
 import { prepareBackground, processCamera } from '../cameraEffects.mjs';
 import '../call.css';
 import { meetingSoundEnabled, setMeetingSound } from '../meetingAudio.mjs';
+import { capturePreferredDevice, meetingPreference, rememberMeetingPreference } from '../meetingPreferences.mjs';
 import { desktop, nativeAction } from '../native.mjs';
 
 function Media({ stream }) {
@@ -121,13 +122,13 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     [mic, setMic] = useState(false),
     [visual, setVisual] = useState({ stream: null, source: '' }),
     [confirmClose, setConfirmClose] = useState(''),
-    [cameraId, setCameraId] = useState(''),
+    [cameraId, setCameraId] = useState(() => meetingPreference(me.id, 'camera', '')),
     [error, fail] = useState(''),
     [ready, setReady] = useState(false);
   const [settings, showSettings] = useState(false),
-    [input, setInput] = useState(''),
+    [input, setInput] = useState(() => meetingPreference(me.id, 'mic', '')),
     [devices, setDevices] = useState([]),
-    [volume, setVolume] = useState(1),
+    [volume, setVolume] = useState(() => Math.max(0, Math.min(1, meetingPreference(me.id, 'volume', 1)))),
     [context, setContext] = useState(null);
   const [noise, setNoise] = useState(() => meetingSoundEnabled(me.id, 'noise'));
   const supportsNoise = !!navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression;
@@ -400,7 +401,8 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
         });
         media.current = engine;
         video.current = callVideo({
-          devices: navigator.mediaDevices, picker: displayPicker(), initialEffect: pref.current, processCamera, protect: protectPresentation,
+          devices: navigator.mediaDevices, picker: displayPicker(), initialDeviceId: cameraId,
+          initialEffect: pref.current, processCamera, protect: protectPresentation,
           send: track => engine.video(track),
           sendAudio: async (track, presenting) => {
             if (track) await ensureMixer();
@@ -454,18 +456,21 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     const timer = setInterval(refresh, 12 * 3600000);
     return () => clearInterval(timer);
   }, [ready, m.id, session, m.end]);
-  async function captureMicrophone(deviceId, enabled, suppressNoise = noise, changingNoise = false) {
+  async function captureMicrophone(deviceId, enabled, { suppressNoise = noise, changingNoise = false, exact = false } = {}) {
     const epoch = muteEpoch.current;
-    const audio = { echoCancellation: true, autoGainControl:true, channelCount:1, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) };
-    if (supportsNoise) audio.noiseSuppression = { ideal: suppressNoise };
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio, video: false }); }
-    catch (e) {
-      if (e.name !== 'OverconstrainedError' || e.constraint !== 'noiseSuppression') throw e;
-      if (changingNoise) throw Error('This microphone cannot use that noise cancellation setting.');
-      delete audio.noiseSuppression;
-      stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+    async function acquire(id) {
+      const audio = { echoCancellation: true, autoGainControl:true, channelCount:1 };
+      if (id) audio.deviceId = { exact: id };
+      if (supportsNoise) audio.noiseSuppression = { ideal: suppressNoise };
+      try { return await navigator.mediaDevices.getUserMedia({ audio, video: false }); }
+      catch (e) {
+        if (e.name !== 'OverconstrainedError' || e.constraint !== 'noiseSuppression') throw e;
+        if (changingNoise) throw Error('This microphone cannot use that noise cancellation setting.');
+        delete audio.noiseSuppression;
+        return navigator.mediaDevices.getUserMedia({ audio, video: false });
+      }
     }
+    const stream = await (exact ? acquire(deviceId) : capturePreferredDevice(deviceId, acquire));
     const track = stream.getAudioTracks()[0];
     track.enabled = enabled && epoch === muteEpoch.current;
     try {
@@ -597,9 +602,15 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
           <Label name="Camera">
             <select data-device="camera" value={cameraId} disabled={!ready || job.busy} onChange={e => {
               const id = e.target.value;
-              job.run(async () => { await video.current.select(id); setCameraId(id); });
+              job.run(async () => {
+                await video.current.select(id);
+                setCameraId(id);
+                rememberMeetingPreference(me.id, 'camera', id);
+              });
             }}>
               <option value="">System default</option>
+              {cameraId && !devices.some(d => d.kind === 'videoinput' && d.deviceId === cameraId) &&
+                <option value={cameraId}>Preferred camera (system default if unavailable)</option>}
               {devices.filter(d => d.kind === 'videoinput').map((d,i) =>
                 <option key={d.deviceId} value={d.deviceId}>{d.label || 'Camera ' + (i+1)}</option>)}
             </select>
@@ -623,11 +634,14 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
             <select data-device="mic" value={input} disabled={job.busy} onChange={e => {
               const device = e.target.value;
               job.run(async () => {
-                if (voice.current) await captureMicrophone(device, mic);
+                if (voice.current) await captureMicrophone(device, mic, { exact: true });
                 setInput(device);
+                rememberMeetingPreference(me.id, 'mic', device);
               });
             }}>
               <option value="">System default</option>
+              {input && !devices.some(d => d.kind === 'audioinput' && d.deviceId === input) &&
+                <option value={input}>Preferred microphone (system default if unavailable)</option>}
               {devices.filter(d => d.kind === 'audioinput').map((d, i) => <option value={d.deviceId} key={d.deviceId}>{d.label || 'Microphone ' + (i + 1)}</option>)}
             </select>
           </Label>
@@ -637,18 +651,27 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
               setNoise(next);
               try {
                 if (voice.current?.getAudioTracks()[0]?.readyState === 'live')
-                  await captureMicrophone(input, mic, next, true);
+                  await captureMicrophone(input, mic, { suppressNoise: next, changingNoise: true });
                 setMeetingSound(me.id, 'noise', next);
               } catch (e) { setNoise(!next); throw e; }
             });
           }}>Noise cancellation</Check>
           <Label name={'Speaker volume · ' + Math.round(volume * 100) + '%'}>
             <input type="range" min="0" max="1" step=".01" value={volume}
-              onChange={e => setVolume(Number(e.target.value))}/>
+              onChange={e => {
+                const next = Number(e.target.value);
+                setVolume(next);
+                rememberMeetingPreference(me.id, 'volume', next);
+              }}/>
           </Label>
           {host && <h4>Admission</h4>}
-          {host && <Check checked={m.auto} onChange={e =>
-            command('policy', { auto: e.target.checked }).catch(e => fail(e.message))}>
+          {host && <Check checked={m.auto} onChange={e => {
+            const auto = e.target.checked;
+            job.run(async () => {
+              await command('policy', { auto });
+              rememberMeetingPreference(me.id, 'autoAdmit', auto);
+            });
+          }} disabled={job.busy}>
             Automatically admit invited people
           </Check>}
           <ErrorText error={error || job.error} />
