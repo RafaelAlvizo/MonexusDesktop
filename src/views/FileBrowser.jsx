@@ -28,6 +28,9 @@ const typeNames = {
   credential: 'Credential',
 };
 const imageName = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
+function displayItem(item) {
+  return item.name ? item : {...item, name:item.title || item.id};
+}
 function Thumbnail({ api, item, icon:Icon }) {
   const ref = useRef(null), [url,setUrl] = useState('');
   useEffect(() => {
@@ -56,6 +59,7 @@ export default function FileBrowser({
   drive = false, api,
   name,
   path,
+  roots = [], dropFiles, relocate, loadFolder, canMove = () => true,
   navigate,
   items,
   page,
@@ -73,9 +77,23 @@ export default function FileBrowser({
   tools,
 }) {
   const [menu, setMenu] = useState(null),
-    [order, sort] = useState('name'),
+    [order, sort] = useState(() => drive ? localStorage.getItem('monexus.drive.sort.'+uid) || 'custom' : 'name'),
+    [orders, setOrders] = useState(() => {
+      try { return JSON.parse(localStorage.getItem('monexus.drive.order.' + uid)) || {}; } catch { return {}; }
+    }),
+    [hover, setHover] = useState(''),
     [layout, arrange] = useState(() => localStorage.getItem('monexus.drive.view.' + uid) || 'grid');
   const grid = drive && layout === 'grid';
+  const folder = path.at(-1)?.id || '', location = folder || '$drive';
+  const drag = useRef(null);
+  const chooseSort = value => {
+    sort(value);
+    if (drive) localStorage.setItem('monexus.drive.sort.'+uid,value);
+  };
+  function rank(group,id) {
+    const ix = orders[group]?.indexOf(id) ?? -1;
+    return ix < 0 ? Infinity : ix;
+  }
   const popup = useRef(null),
     trigger = useRef(null);
   function close(focus = false) {
@@ -106,7 +124,7 @@ export default function FileBrowser({
   useEffect(() => {
     if (search && page.next && !page.loading && !page.error) page.more();
   }, [search, page.next, page.loading, page.error]);
-  const list = items
+  const list = items.map(displayItem)
     .filter(
       (n) =>
         !search ||
@@ -118,22 +136,71 @@ export default function FileBrowser({
     )
     .sort(
       (a, b) =>
+        (order === 'custom' ? rank(location,a.id)-rank(location,b.id) : 0) ||
         Number(b.kind === 'folder') - Number(a.kind === 'folder') ||
         (order === 'type'
-          ? (typeNames[a.kind] || a.kind).localeCompare(
-              typeNames[b.kind] || b.kind,
+          ? (typeNames[a.kind] || a.kind || '').localeCompare(
+              typeNames[b.kind] || b.kind || '',
             )
           : 0) ||
         (order === 'reverse'
           ? b.name.localeCompare(a.name)
           : a.name.localeCompare(b.name)),
     );
+  const sortedRoots = roots.map(displayItem).sort((a,b) =>
+    rank('$roots',a.id)-rank('$roots',b.id) || a.name.localeCompare(b.name));
+  function reorder(group,source,target,after) {
+    const rows = group === '$roots' ? sortedRoots : list;
+    const ids = rows.map(n=>n.id).filter(id=>id!==source);
+    ids.splice(ids.indexOf(target) + Number(after),0,source);
+    const next = {...orders,[group]:[...ids,...(orders[group] || []).filter(id=>!ids.includes(id))]};
+    setOrders(next); localStorage.setItem('monexus.drive.order.'+uid,JSON.stringify(next)); chooseSort('custom');
+  }
+  function dragProps(item, group, destination, sidebar=false) {
+    if (!drive) return {};
+    function operation(e) {
+      if (e.dataTransfer.types.includes('Files')) return dropFiles && destination !== undefined ? 'upload' : '';
+      const source = drag.current;
+      if (!source || !e.dataTransfer.types.includes('application/x-monexus-item') || source.item.id === item?.id) return '';
+      const box=e.currentTarget.getBoundingClientRect();
+      const part=grid && !sidebar ? (e.clientX-box.left)/box.width : (e.clientY-box.top)/box.height;
+      if (item && group && source.group === group && (destination === undefined || part < .25 || part > .75))
+        return part < .5 ? 'before' : 'after';
+      return destination !== undefined && canMove(source.item) && (source.item.folder !== destination || source.item.topLevel)
+        ? 'move' : '';
+    }
+    const key=item?.id || '$drive';
+    return {
+      draggable:!!item,
+      onDragStart:item ? e => {
+        drag.current={item,group}; e.dataTransfer.setData('application/x-monexus-item',item.id);
+        e.dataTransfer.effectAllowed='move';
+      } : undefined,
+      onDragEnd:() => { drag.current=null; setHover(''); },
+      onDragOver:e => {
+        const op=operation(e);
+        if (!op) return;
+        e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect=op==='upload'?'copy':'move'; setHover(key+':'+op);
+      },
+      onDragLeave:e => { if (!e.currentTarget.contains(e.relatedTarget)) setHover(''); },
+      onDrop:e => {
+        const op=operation(e); setHover('');
+        if (!op) return;
+        e.preventDefault(); e.stopPropagation();
+        if (op==='upload') dropFiles(e,destination);
+        else if (op==='move') relocate(drag.current.item,destination);
+        else reorder(group,drag.current.item.id,key,op==='after');
+        drag.current=null;
+      },
+      'data-drop':hover.startsWith(key+':') ? hover.slice(key.length+1) : undefined,
+    };
+  }
   function show(e, item, button) {
     e.preventDefault();
     trigger.current = button || e.currentTarget.querySelector('button');
     const rect = e.currentTarget.getBoundingClientRect(),
       atPointer = e.type === 'contextmenu' && (e.clientX || e.clientY);
-    setMenu({
+    const anchor = {
       item,
       x: Math.max(
         6,
@@ -143,7 +210,10 @@ export default function FileBrowser({
         6,
         Math.min(innerHeight - 210, atPointer ? e.clientY : rect.bottom + 3),
       ),
-    });
+    };
+    if (loadFolder && item.kind === 'folder') {
+      loadFolder(item.id, fresh => setMenu({...anchor,item:fresh}));
+    } else setMenu(anchor);
   }
   const action = (title, Icon, fn) => (
     <button
@@ -167,10 +237,10 @@ export default function FileBrowser({
             disabled={!path.length}
             onClick={() => navigate(path.slice(0, -1))}
           />
-          <button onClick={() => navigate([])}>{name}</button>
+          {!path[0]?.topLevel && <button onClick={() => navigate([])}>{name}</button>}
           {path.map((f, i) => (
             <React.Fragment key={f.id}>
-              <ChevronRight size={13} />
+              {(i > 0 || !f.topLevel) && <ChevronRight size={13} />}
               <button onClick={() => navigate(path.slice(0, i + 1))}>
                 {f.name}
               </button>
@@ -197,8 +267,9 @@ export default function FileBrowser({
         <select
           aria-label="Sort items"
           value={order}
-          onChange={(e) => sort(e.target.value)}
+          onChange={(e) => chooseSort(e.target.value)}
         >
+          {drive && <option value="custom">Custom order</option>}
           <option value="name">Name A–Z</option>
           <option value="reverse">Name Z–A</option>
           <option value="type">File type</option>
@@ -206,11 +277,23 @@ export default function FileBrowser({
       </div>
       <div className={drive ? 'drive-body' : undefined}>
       {drive && <nav className="drive-folders" aria-label="Drive folders">
-        <button aria-current={!path.length ? 'location' : undefined} onClick={() => navigate([])}><Folder size={16}/>{name}</button>
-        {path.map((f,i) => <button key={f.id} aria-current={i === path.length-1 ? 'location' : undefined}
-          style={{paddingLeft:12 + Math.min(i+1,5)*9}} onClick={() => navigate(path.slice(0,i+1))}><Folder size={15}/>{f.name}</button>)}
-        {list.filter(n => n.kind === 'folder').map(f => <button key={f.id}
-          style={{paddingLeft:12 + Math.min(path.length+1,5)*9}} onClick={() => open(f)}><Folder size={15}/>{f.name}</button>)}
+        {[null,...sortedRoots].map(root => {
+          const selected = root ? root.id === path[0]?.id : !path[0]?.topLevel;
+          const depth = root ? 1 : 0;
+          return <React.Fragment key={root?.id || '$drive'}>
+            <button {...dragProps(root,root ? '$roots' : null,root?.id || '',true)}
+              aria-current={selected && path.length===depth ? 'location' : undefined}
+              onContextMenu={root ? e=>show(e,root,e.currentTarget) : undefined}
+              onClick={()=>navigate(root ? [root] : [])}><Folder size={16}/>{root?.name || name}</button>
+            {selected && path.slice(depth).map((f,i)=><button key={f.id}
+              {...dragProps(f.rev ? f : null,null,f.id,true)} style={{paddingLeft:12+Math.min(i+1,5)*9}}
+              onContextMenu={e=>show(e,{...f,kind:'folder'},e.currentTarget)}
+              onClick={()=>navigate(path.slice(0,depth+i+1))}><Folder size={15}/>{f.name}</button>)}
+            {selected && list.filter(n=>n.kind==='folder').map(f=><button key={f.id}
+              {...dragProps(f,location,f.id,true)} onContextMenu={e=>show(e,f,e.currentTarget)}
+              style={{paddingLeft:12+Math.min(path.length-depth+1,5)*9}} onClick={()=>open(f)}><Folder size={15}/>{f.name}</button>)}
+          </React.Fragment>;
+        })}
       </nav>}
       <div className={drive ? "drive-contents" : undefined}>
       {!grid && <div className="file-columns">
@@ -235,6 +318,7 @@ export default function FileBrowser({
           <div
             key={n.id}
             className={grid ? "drive-item" : "file-row"}
+            {...dragProps(n,location,n.kind==='folder' ? n.id : undefined)}
             onContextMenu={(e) => show(e, n)}
             onKeyDown={(e) => {
               if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))
@@ -304,16 +388,23 @@ export default function FileBrowser({
           {action(
             menu.item.kind === 'file' && menu.item.ready ? 'Preview file' : 'Open',
             File,
-            open,
+            n => {
+              const index = n.kind === 'folder' ? path.findIndex(f => f.id === n.id) : -1;
+              if (index >= 0) navigate(path.slice(0,index+1));
+              else if (n.topLevel) navigate([n]);
+              else open(n);
+            },
           )}
           {download && menu.item.kind==='file' && menu.item.ready && action('Download',Download,download)}
           {permissions &&
             canManage(menu.item) &&
             action('Permissions', ShieldCheck, permissions)}
           {edit && action('Edit details', FileText, edit)}
-          {move &&
+          {move && canMove(menu.item) &&
             (menu.item.area || menu.item.acl) &&
             action('Move to folder', Folder, move)}
+          {drive && menu.item.kind === 'folder' && !menu.item.topLevel && canMove(menu.item) &&
+            action('Move to top level',Folder,n=>relocate(n,'',true))}
           {remove && canRemove(menu.item) && action('Delete', Trash2, remove)}
         </div>
       )}

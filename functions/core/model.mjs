@@ -591,11 +591,13 @@ export const contributionLabels = {
   notes: 'Create notes and projects',
   whiteboard: 'Create and edit whiteboards',
 };
+export function defaultContribution(key) {
+  return cleanAcl(['drive', 'docsFiles', 'vault', 'notes', 'whiteboard'].includes(key)
+    ? { everyone: true } : { roles: ['admin', 'owner'] });
+}
 export function mayContribute(policy, key, user) {
   if (!user?.active) return false;
-  const acl = policy?.[key];
-  if (!acl && key === 'vault') return user.role === 'owner';
-  if (!acl) return isAdmin(user) || ['notes', 'whiteboard'].includes(key);
+  const acl = policy?.[key] || defaultContribution(key);
   return user.role === 'owner' || aclAllows(acl, user);
 }
 

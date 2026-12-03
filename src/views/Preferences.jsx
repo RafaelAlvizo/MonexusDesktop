@@ -89,7 +89,7 @@ export default function Preferences({
           <div className="eyebrow">Workspace</div>
           <h1>Settings</h1>
         </div>
-        {section !== 'AI assistant' && section !== 'Resource permissions' && (
+        {section !== 'AI assistant' && section !== 'Access controls' && (
           <Btn kind="primary" onClick={save} disabled={job.busy}>
             Save settings
           </Btn>
@@ -100,15 +100,15 @@ export default function Preferences({
           'Profile',
           'Notifications',
           'AI assistant',
-          ...(isAdmin(me) ? ['Resource permissions'] : []),
+          ...(isAdmin(me) ? ['Access controls'] : []),
         ]}
         value={section}
         onChange={choose}
       />
       {section === 'AI assistant' ? (
         <AssistantConnection api={api} />
-      ) : section === 'Resource permissions' ? (
-        <Contributions {...{ api, me, members, contributions }} />
+      ) : section === 'Access controls' ? (
+        <Contributions {...{ api, me, members, contributions, tell }} />
       ) : section === 'Profile' ? (
         <div className="panel stack">
           <div className="section-line">

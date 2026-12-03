@@ -480,8 +480,10 @@ async function getWorkspace(user) {
     },
     watchUnreadConversations(cb, fail) {
       return f.onSnapshot(f.query(f.collection(db, 'members', uid, 'conversationActivity'),
-        f.where('unread', '==', true)), snap => cb(snap.docs.map(d => ({ channel: d.id, peer: d.data().peer,
-          count: d.data().unreadPositions?.length || 1 }))), fail);
+        f.where('unread', '==', true)), {includeMetadataChanges:true}, snap => cb(snap.docs.map(d => ({ channel: d.id, peer: d.data().peer,
+          firstUnread:d.data().unreadPositions?.[0] || d.data().latest, readThrough:d.data().readThrough || '',
+          confirmed:!snap.metadata.fromCache,
+          count: d.data().unreadPositions?.length || 1 })), !snap.metadata.fromCache), fail);
     },
     watchMessages(key, cb, fail, { pinned = false, limit = 50 } = {}) {
       const base = r.ref(rt, 'messages/' + key),

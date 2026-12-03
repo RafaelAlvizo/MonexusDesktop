@@ -1063,7 +1063,7 @@ function Feed({
   );
 }
 export default function Channels({
-  onUnread,
+    onUnread, onActivity,
   meeting,
   api,
   me,
@@ -1167,7 +1167,8 @@ export default function Channels({
   const [expanded, expand] = useState(true),
     [hiddenOpen, showHidden] = useState(false);
   const [activity, setActivity] = useState([]);
-  useEffect(() => api.watchUnreadConversations(setActivity, e => { setActivity([]); tell(e); }), [api]);
+  useEffect(() => api.watchUnreadConversations((rows,confirmed) => { setActivity(rows); onActivity?.({uid:api.uid,rows,confirmed}); },
+    e => { setActivity([]); onActivity?.(null); tell(e); }), [api,onActivity]);
   useEffect(() => {
     onUnread?.(activity.reduce((total, item) => total + (item.count || 1), 0));
   }, [activity, onUnread]);

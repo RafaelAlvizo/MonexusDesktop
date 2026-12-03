@@ -1,6 +1,6 @@
 {
   "name": "Monexus Workspace",
-  "version": "1.5.8",
+  "version": "1.5.9",
   "transport": "streamable-http",
   "endpoint": "https://us-central1-monexus-main-db.cloudfunctions.net/assistantMcp",
   "authentication": "Bearer personal access token",
@@ -106,6 +106,7 @@
     "library.list": "library.read",
     "library.save": "library.write",
     "library.access": "library.write",
+    "library.move": "library.write",
     "library.remove": "library.write",
     "library.share": "library.write",
     "library.shared": "library.read",
@@ -247,6 +248,9 @@
             "type": "string"
           },
           "folder": {
+            "type": "string"
+          },
+          "location": {
             "type": "string"
           }
         },
@@ -405,6 +409,7 @@
               "library.list",
               "library.save",
               "library.access",
+              "library.move",
               "library.remove",
               "library.share",
               "library.shared",
@@ -971,6 +976,9 @@
           },
           "uploadAcl": {
             "type": "object"
+          },
+          "topLevel": {
+            "type": "boolean"
           },
           "category": {
             "type": "string"

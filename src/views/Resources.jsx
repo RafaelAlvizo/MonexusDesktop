@@ -31,7 +31,7 @@ import {
   Empty,
   ErrorText,
   More,
-  usePages, useViewRefresh,
+  usePages, useViewRefresh, useLoad,
   useJob,
   openLink,
   saveFile,
@@ -48,58 +48,80 @@ function Editor({
   onClose,
   canManage,
   kind,
+  topLevel = false, dropped = [],
 }) {
   const [v, set] = useState(
       () =>
         initial || {
           id: newId('r'),
-          name: '',
+          name: dropped[0]?.name.slice(0,160) || '',
           url: '',
           description: '',
           area,
           folder,
+          ...(topLevel ? {topLevel:true} : {}),
           kind: kind || 'link',
           category: '',
           tags: '',
           acl: { everyone: true, roles: [], users: [], exclude: [] },
         },
     ),
-    [file, choose] = useState(null),
+    [files, choose] = useState(dropped),
+    entries = React.useRef(new Map()),
+    [uploading, setUploading] = useState(''),
     [pct, progress] = useState(0),
     [task, setTask] = useState(null),
     [paused, pause] = useState(false),
-    [pending, setPending] = useState(null),
     job = useJob(),
     patch = (o) => set({ ...v, ...o });
   const submit = () =>
     job.run(async () => {
       if (area === 'links') await api.command('links.save', { ...v, scope });
-      else {
-        if (v.kind === 'file' && !v.ready && !file)
-          throw Error('Choose a file to upload.');
-        let key = pending || v.id;
-        if (!pending && (!initial || canManage)) {
-          key = await api.command('library.save', v);
-          setPending(key);
+      else if (v.kind === 'file' && !v.ready) {
+        if (!files.length) throw Error('Choose one or more files.');
+        const failed = [];
+        for (const [index,file] of files.entries()) {
+          let entry = entries.current.get(file);
+          if (!entry) {
+            entry = {id:index === 0 ? v.id : newId('r'), blob:newId('f'), created:!!initial && !canManage};
+            entries.current.set(file,entry);
+          }
+          if (entry.done) continue;
+          setUploading((index+1) + ' of ' + files.length + ' · ' + file.name);
+          progress(0); pause(false); setTask(null);
+          try {
+            if (!file.size) throw Error('The file is empty.');
+            if (!entry.created) {
+              try {
+                await api.command('library.save',{...v,id:entry.id,name:files.length === 1 ? v.name : file.name.slice(0,160)});
+              } catch (error) {
+                // Recover a lost creation response for this newly generated item only.
+                if (initial) throw error;
+                const found = await api.command('library.shared',{id:entry.id}).catch(() => null);
+                if (!found || found.by !== api.uid || found.kind !== 'file' || found.folder !== folder) throw error;
+              }
+              entry.created=true;
+            }
+            if (entry.stored) await api.command('file.finish',{id:entry.blob});
+            else await api.upload({kind:'library',container:'library',item:entry.id},file,progress,setTask,
+              entry.blob,() => {entry.stored=true;});
+            entry.done=true;
+          } catch (error) {
+            failed.push(file.name + ' — ' + error.message);
+          }
         }
-        if (v.kind === 'file' && file) {
-          await api.upload(
-            { kind: 'library', container: 'library', item: key },
-            file,
-            progress,
-            setTask,
-          );
-        }
-      }
+        if (failed.length) throw Error(failed.join('\n'));
+      } else await api.command('library.save', v);
       saved();
     });
+  React.useEffect(() => { if (dropped.length) submit(); }, []);
   return (
     <Modal
       title={
         initial
           ? 'Edit details'
           : v.kind === 'folder'
-            ? 'New folder'
+            ? topLevel ? 'New top-level folder' : 'New folder'
             : v.kind === 'file'
               ? 'Upload file'
               : 'New link'
@@ -110,23 +132,25 @@ function Editor({
     >
       <div className="form-body scroll">
         {v.kind === 'file' && !v.ready && (
-          <Label name="Choose a file">
+          <Label name={initial ? 'Choose a file' : 'Choose files'}>
             <input
               type="file"
+              multiple={!initial}
+              disabled={job.busy || entries.current.size > 0}
               onChange={(e) => {
-                const f = e.target.files[0];
-                choose(f);
-                if (f && !v.name) patch({ name: f.name });
+                const selected = Array.from(e.target.files);
+                choose(selected);
+                if (selected.length) patch({name:selected[0].name.slice(0,160)});
               }}
             />
           </Label>
         )}
-        <Label name={v.kind === 'folder' ? 'Folder name' : 'Name'}>
+        {files.length > 1 ? <p>{files.length} files selected</p> : <Label name={v.kind === 'folder' ? 'Folder name' : 'Name'}>
           <input
             value={v.name}
             onChange={(e) => patch({ name: e.target.value })}
           />
-        </Label>
+        </Label>}
         {(area === 'links' || v.kind === 'link') && (
           <Label name="Address">
             <input
@@ -171,7 +195,8 @@ function Editor({
             </details>
           </>
         )}
-        {job.busy && file && (
+        {uploading && <small role="status">{uploading}</small>}
+        {job.busy && files.length > 0 && (
           <div className="row">
             <progress value={pct} max={100} />
             {pct}%
@@ -241,6 +266,7 @@ export default function Resources({ api, me, members, area, contributions, share
     [kind, setKind] = useState('link'),
     [permission, setPermission] = useState(null),
     [moving, setMoving] = useState(null),
+    [destination, setDestination] = useState(null),
     [editing, edit] = useState(undefined),
     [remove, confirm] = useState(null),
     [invitation, setInvitation] = useState(null), [sharing,share]=useState(null),
@@ -262,7 +288,7 @@ export default function Resources({ api, me, members, area, contributions, share
     page = usePages(
       api,
       links ? 'links.list' : 'library.list',
-      links ? { scope } : { area, folder },
+      links ? { scope } : { area, folder, ...(area === 'drive' ? {location:'drive'} : {}) },
     ),
     canEdit = isAdmin(me) || (links && scope === 'personal'),
     canUpload =
@@ -279,16 +305,30 @@ export default function Resources({ api, me, members, area, contributions, share
       area === 'drive' ? 'drive' : 'docs',
       me,
     );
-  useViewRefresh(area, page.refresh);
+  const roots = useLoad(async () => {
+    if (area !== 'drive') return [];
+    const result = [];
+    let cursor;
+    do {
+      const block = await api.command('library.list',{area,folder:'',location:'roots',cursor:cursor || null});
+      result.push(...block.items);
+      cursor = block.next;
+    } while (cursor);
+    return result;
+  },[api,area]);
+  const refresh = () => { page.refresh(); roots.refresh(); };
+  useViewRefresh(area, refresh);
   React.useEffect(() => {
     sessionStorage.setItem(
       'monexus.folders.' + me.id + '.' + area,
       JSON.stringify(
-        folders.map(({ id, name, uploadAcl }) => ({ id, name, uploadAcl })),
+        folders.map(({ id, name, uploadAcl, topLevel, rev, kind, folder, by }) =>
+          ({ id, name, uploadAcl, topLevel, rev, kind, folder, by })),
       ),
     );
   }, [folders, me.id, area]);
-  const create = (k) => {
+  const create = (k, target = null) => {
+    setDestination(target);
     setKind(k);
     edit(null);
   };
@@ -296,17 +336,24 @@ export default function Resources({ api, me, members, area, contributions, share
     edit(undefined);
     setPermission(null);
     setMoving(null);
-    page.refresh();
+    setDestination(null);
+    refresh();
   };
   function acceptsDrop(transfer) {
+    if (area === 'drive') return transfer.types.includes('Files');
     return area === 'docs' && Array.from(transfer.types).some(type =>
       ['Files', 'text/uri-list', 'text/plain'].includes(type));
   }
-  function drop(e) {
+  function drop(e, target = folder) {
     if (!acceptsDrop(e.dataTransfer)) return;
     e.preventDefault();
     setDragging(false);
     const files = Array.from(e.dataTransfer.files);
+    if (files.length && (area === 'drive' || !e.dataTransfer.getData('text/uri-list'))) {
+      if (!canUpload) job.setError('You need permission to upload files here.');
+      else create('file',{folder:target,files});
+      return;
+    }
     const raw = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain');
     const links = files.length && !e.dataTransfer.getData('text/uri-list') ? [] :
       raw.split(/\r?\n/).map(x => x.trim()).filter(x => x && !x.startsWith('#'));
@@ -354,8 +401,8 @@ export default function Resources({ api, me, members, area, contributions, share
         onDrop={drop}>
         <div className="page-head">
           <h1>{names[area]}</h1>
-          {area === 'docs' && (canUpload || canLink) && <small role="status">
-            {dropStatus || ('Drop ' + (canUpload && canLink ? 'files or links' : canUpload ? 'files' : 'links') + ' here')}
+          {(canUpload || (area === 'docs' && canLink)) && <small role="status">
+            {dropStatus || (area === 'drive' ? 'Drop files here or onto a folder' : 'Drop ' + (canUpload && canLink ? 'files or links' : canUpload ? 'files' : 'links') + ' here')}
           </small>}
         </div>
         {invitation?.kind==='file' && !sharing && <FileViewer api={api} file={{...invitation,id:invitation.file}} close={()=>setInvitation(null)} onShare={()=>share(invitation)}/>}
@@ -369,6 +416,15 @@ export default function Resources({ api, me, members, area, contributions, share
           name={names[area]}
           uid={me.id}
           path={folders}
+          roots={roots.data || []}
+          loadFolder={(id, show) => job.run(async () => show(await api.command('library.shared',{id})))}
+          dropFiles={canUpload ? drop : null}
+          canMove={n => canEdit || (area === 'drive' && canUpload && n.kind !== 'folder' && n.by === me.id)}
+          relocate={(item, target, topLevel=false) => job.run(async () => {
+            await api.command('library.move',{id:item.id,rev:item.rev || 0,folder:target,topLevel});
+            if (folders.some(f => f.id === item.id)) path([]);
+            refresh();
+          })}
           navigate={(p) => {
             path(p);
             find('');
@@ -383,8 +439,8 @@ export default function Resources({ api, me, members, area, contributions, share
             (canUpload && n.by === me.id && n.kind === 'file' && !n.independent)
           }
           edit={canEdit ? edit : null}
-          move={canEdit ? setMoving : null}
-          remove={area === 'docs' ? n => { job.setError(''); confirm(n); } : null}
+          move={setMoving}
+          remove={n => { job.setError(''); confirm(n); }}
           canRemove={n => canEdit || (n.by === me.id && (n.kind === 'file' ? canUpload : n.kind === 'link' && canLink))}
           download={n=>job.run(()=>saveFile(api,n.file,n.name))}
           open={(n) =>
@@ -407,8 +463,11 @@ export default function Resources({ api, me, members, area, contributions, share
               {(canLink || canEdit) && (
                 <>
                   {canEdit && (
-                    <Btn icon={Folder} onClick={() => create('folder')}>
-                      New folder
+                    <Btn icon={Folder} onClick={() => create('folder')}>New folder</Btn>
+                  )}
+                  {canEdit && area === 'drive' && (
+                    <Btn icon={Folder} onClick={() => create('folder',{folder:'',topLevel:true})}>
+                      New top-level folder
                     </Btn>
                   )}
                   {canLink && (
@@ -421,27 +480,34 @@ export default function Resources({ api, me, members, area, contributions, share
             </>
           }
         />
-        {!remove && <ErrorText error={job.error} />}
+        {!remove && <ErrorText error={job.error || roots.error} />}
         {remove && <Modal title={'Delete ' + remove.name + '?'} onClose={() => !job.busy && confirm(null)}>
           <div className="form-body">
-            <p>This removes the {remove.kind} from Documentation for everyone who can access it.</p>
+            <p>{area === 'drive' && remove.kind === 'folder'
+              ? 'This permanently deletes the folder and every file, link and subfolder inside it for everyone.'
+              : 'This removes the ' + remove.kind + ' from ' + names[area] + ' for everyone who can access it.'}</p>
             <ErrorText error={job.error} />
           </div>
           <footer>
             <Btn disabled={job.busy} onClick={() => confirm(null)}>Cancel</Btn>
             <Btn kind="danger" disabled={job.busy} onClick={() => job.run(async () => {
-              await api.command('library.remove', { id: remove.id, rev: remove.rev ?? 0 });
+              await api.command('library.remove', { id: remove.id, rev: remove.rev ?? 0,
+                recursive:area === 'drive' && remove.kind === 'folder' });
+              if (folders.some(f => f.id === remove.id)) path([]);
               confirm(null);
-              page.refresh();
+              refresh();
             })}>Delete {remove.kind}</Btn>
           </footer>
         </Modal>}
         {editing !== undefined && (
           <Editor
             {...{ api, area, folder, scope, members, kind }}
+            folder={destination?.folder ?? folder}
+            dropped={destination?.files}
+            topLevel={destination?.topLevel}
             initial={editing}
             canManage={canEdit}
-            onClose={() => edit(undefined)}
+            onClose={() => {edit(undefined);setDestination(null);refresh();}}
             saved={finish}
           />
         )}

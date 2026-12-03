@@ -107,6 +107,23 @@ async function check() {
   };
   const denied = async (token, name, p) =>
     assert.equal((await call(token, name, p)).isError, true, name);
+  const rootId = 'drive_' + Date.now(), nested = rootId + '_nested', fileId = rootId + '_file';
+  const library = (token,action,parameters) => use(token,'workspace_action',{action,parameters});
+  await use(t,'save_library_item',{id:rootId,area:'drive',kind:'folder',name:'Location',topLevel:true,acl:{everyone:true}});
+  await command(owner,'library.save',{id:nested,folder:rootId,area:'drive',kind:'folder',name:'Nested',acl:{everyone:true}});
+  assert((await use(m,'list_documents',{area:'drive',location:'roots'})).items.some(n=>n.id===rootId));
+  assert(!(await command(member,'library.list',{area:'drive',location:'drive'})).items.some(n=>n.id===rootId));
+  await library(m,'library.save',{id:fileId,area:'drive',kind:'file',name:'Member upload',folder:rootId});
+  await library(m,'library.move',{id:fileId,rev:1,folder:nested});
+  await assert.rejects(command(member,'library.move',{id:fileId,rev:1,folder:rootId}));
+  await assert.rejects(command(owner,'library.move',{id:rootId,rev:1,folder:nested}));
+  await assert.rejects(command(outside,'library.remove',{id:rootId,rev:1,recursive:true}));
+  await assert.rejects(command(owner,'library.remove',{id:rootId,rev:1}));
+  await library(t,'library.remove',{id:rootId,rev:1,recursive:true});
+  await assert.rejects(command(member,'library.shared',{id:fileId}));
+  for (let i=0;i<100 && (await fs.doc('library/'+fileId).get()).exists;i++)
+    await new Promise(resolve=>setTimeout(resolve,200));
+  assert.equal((await fs.doc('library/'+fileId).get()).exists,false);
   const dir = await use(t, 'list_members', { query: 'Teammate Fixture' });
   assert.ok(
     dir.items.some((x) => x.id === member && x.name === 'Teammate Fixture'),

@@ -1,21 +1,15 @@
 import React, { useState } from 'react';
 import { Access } from './Sharing.jsx';
 import { Btn, Label, ErrorText, useJob, useLoad } from '../ui.jsx';
-import { contributionLabels, cleanAcl } from '../../functions/core/model.mjs';
-export function Contributions({ api, me, members, contributions }) {
-  const [key, choose] = useState('docs'),
+import { contributionLabels, defaultContribution } from '../../functions/core/model.mjs';
+export function Contributions({ api, me, members, contributions, tell }) {
+  const [key, choose] = useState('drive'),
     [draft, set] = useState(null),
     job = useJob();
   const acl =
     draft ||
     contributions[key] ||
-    cleanAcl(
-      ['notes', 'whiteboard'].includes(key)
-        ? { everyone: true }
-        : key === 'vault'
-          ? { roles: ['owner'] }
-          : { roles: ['admin', 'owner'] },
-    );
+    defaultContribution(key);
   return (
     <section className="panel stack">
       <h2>Resource contributions</h2>
@@ -28,7 +22,6 @@ export function Contributions({ api, me, members, contributions }) {
           }}
         >
           {Object.entries(contributionLabels)
-            .filter(([id]) => id !== 'vault' || me.role === 'owner')
             .map(([id, name]) => (
               <option key={id} value={id}>
                 {name}
@@ -50,6 +43,7 @@ export function Contributions({ api, me, members, contributions }) {
         onClick={() =>
           job.run(async () => {
             await api.command('contributions.set', { key, acl });
+            tell?.('Permission saved.');
             set(null);
           })
         }

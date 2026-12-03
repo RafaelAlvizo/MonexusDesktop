@@ -15,6 +15,7 @@ import {
   useLoad,
   openLink,
 } from '../ui.jsx';
+import { Contributions } from './ConnectionSettings.jsx';
 import { DeliveryOptions } from './Preferences.jsx';
 function Member({ api, me, initial, onClose, saved }) {
   const [email, set] = useState(initial?.email || ''),
@@ -180,7 +181,7 @@ function Limits({ api, tell, initial }) {
     </>
   );
 }
-export default function Admin({ api, me, members, tell, navigate, onProfile }) {
+export default function Admin({ api, me, members, tell, contributions, onProfile }) {
   const [tab, set] = useState('Members'),
     [edit, choose] = useState(undefined),
     loaded = useLoad(
@@ -242,35 +243,7 @@ export default function Admin({ api, me, members, tell, navigate, onProfile }) {
             </div>
           ))
         ) : tab === 'Team roles' ? <Roles {...{api,members}}/> : tab === 'Access controls' ? (
-          [
-            [
-              'directory',
-              'Project boards',
-              'Board membership, columns, fields and ticket permissions',
-            ],
-            [
-              'channels',
-              'Channels',
-              'Visibility, posting, reactions and pins',
-            ],
-            ['docs', 'Documentation', 'Document and folder visibility'],
-            ['drive', 'Drive', 'Folder contributors and file access'],
-            ...(me.role === 'owner'
-              ? [['vault', 'Sensitive data', 'Vault grants and access log']]
-              : []),
-          ].map(([route, title, description]) => (
-            <button
-              key={route}
-              className="resource-row"
-              onClick={() => navigate(route)}
-            >
-              <ShieldCheck size={17} />
-              <span className="grow">
-                <strong>{title}</strong>
-                <small>{description}</small>
-              </span>
-            </button>
-          ))
+          <Contributions {...{api, me, members, contributions, tell}} />
         ) : tab === 'Notification policy' ? (
           <Policies {...{ api, members, tell }} />
         ) : tab === 'GitHub' && Array.isArray(loaded.data?.repos) ? (

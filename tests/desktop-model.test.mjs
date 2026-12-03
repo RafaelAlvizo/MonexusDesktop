@@ -14,6 +14,7 @@ import {
 import { subscribeWithFallback } from '../src/realtime.mjs';
 import { conversationReactions, displayedReactions } from '../src/reactionQueue.mjs';
 import { conversationOutbox } from '../src/chatOutbox.mjs';
+import { unreadReminderPlan } from '../src/dmReminders.mjs';
 import { conversationProgress, validFormat } from '../functions/core/chat.mjs';
 import { shiftFormats, textChange, toggleFormat, trimChat } from '../src/chatFormatting.mjs';
 
@@ -286,10 +287,27 @@ test('resource contribution policies distinguish roles, members and individual a
   const policy={docs:cleanAcl({groups:['design']}),drive:cleanAcl({users:['bob']})};
   assert.equal(mayContribute(policy,'docs',member),true);
   assert.equal(mayContribute(policy,'drive',member),false);
-  assert.equal(mayContribute({},'vault',{...member,role:'admin'}),false);
+  for (const key of ['drive','docsFiles','vault']) {
+    assert.equal(mayContribute({},key,member),true);
+    assert.equal(mayContribute({[key]:cleanAcl({everyone:true,exclude:['alice']})},key,member),false);
+  }
   assert.equal(mayContribute({},'notes',member),true);
   assert.equal(mayContribute(policy,'docs',{...member,active:false}),false);
   assert.equal(mayContribute({docs:cleanAcl({everyone:true,exclude:['alice']})},'docs',member),false);
+});
+
+test('DM reminders wait ten minutes, skip channel posts and restart after a read', () => {
+  const row = {channel:'dm',peer:'sam',firstUnread:'000000000010000_msg',readThrough:'',confirmed:true};
+  const rows = [row,{...row,peer:'',channel:'group'}];
+  const first = unreadReminderPlan(rows,{},609999);
+  assert.equal(first.wait,1);
+  assert.deepEqual(first.due,[]);
+  assert.deepEqual(unreadReminderPlan(rows,first.next,610000).due,[row]);
+  first.next.dm.sent=true;
+  assert.deepEqual(unreadReminderPlan(rows,first.next,900000).due,[]);
+  const next = {...row,readThrough:row.firstUnread,firstUnread:'000000000800000_next'};
+  assert.equal(unreadReminderPlan([next],first.next,900000).wait,500000);
+  assert.deepEqual(unreadReminderPlan([],first.next,900000).next,{});
 });
 
 

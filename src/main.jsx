@@ -36,7 +36,8 @@ import { desktop, nativeAction } from './native.mjs';
 import { messageSound, messageVolume, playMessageSound } from './messageSound.mjs';
 import { presentationPrivate, usePresentationPrivacy } from './sharePrivacy.mjs';
 import { isViewingConversation } from './viewedConversation.mjs';
-import { defaultPrefs, isAdmin, deliveryAudience } from '../functions/core/model.mjs';
+import { defaultPrefs, isAdmin, deliveryAudience, deliveryFor } from '../functions/core/model.mjs';
+import { unreadReminderPlan } from './dmReminders.mjs';
 import {
   Avatar,
   Btn,
@@ -192,6 +193,7 @@ function App({ showRelease, showBuddy }) {
     [channelId, setChannelId] = useState(''),
     [inboxMessage, setInboxMessage] = useState(null);
   const [chatAlerts, setChatAlerts] = useState([]);
+  const [activity, setActivity] = useState(null);
   useEffect(() => {
     if (!detached) nativeAction('presentation_privacy', { active: sharingPrivate });
     if (sharingPrivate) { setChatAlerts([]); setNotice(''); }
@@ -311,6 +313,37 @@ function App({ showRelease, showBuddy }) {
     if (!detached && me && prefsAccount === api.uid) nativeAction('invite_receiver', { enabled:prefs.closedInvites !== false });
   }, [me?.id, prefs.closedInvites, prefsAccount]);
   const profile = space.members.find(person => person.id === profileId);
+  useEffect(() => {
+    if (detached || !api || activity?.uid !== api.uid || !activity.confirmed || policyError || !policy || prefsAccount !== api.uid) return;
+    const key = 'monexus.dmReminders.' + api.uid;
+    let active = true, timeout;
+    async function check() {
+      let history = {};
+      try { history = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
+      const plan = unreadReminderPlan(activity.rows, history, Date.now());
+      const senders = [];
+      if (!presentationPrivate() && deliveryFor('direct_message',policy,settings.current,presence.current).banner) {
+        for (const row of plan.due) {
+          const person = space.members.find(m => m.id === row.peer && m.active);
+          if (person && !(await isViewingConversation(api.uid,row.channel))) {
+            senders.push(person.name);
+            plan.next[row.channel].sent = true;
+          }
+        }
+      }
+      if (!active) return;
+      localStorage.setItem(key,JSON.stringify(plan.next));
+      if (senders.length && !presentationPrivate()) {
+        const title = 'Unread direct messages', body = 'You have messages unread from: ' + [...new Set(senders)].join(', ');
+        if (desktop) nativeAction('deliver_notification',{title,body,banner:true,sound:false,account:api.uid});
+        else tell({kind:'workspace_banner',title,body});
+      }
+      const wait = Math.min(plan.wait,plan.due.some(r => !plan.next[r.channel].sent) ? 30000 : Infinity);
+      if (Number.isFinite(wait)) timeout = setTimeout(check,Math.max(1,Math.min(wait,2147483647)));
+    }
+    check();
+    return () => { active=false; clearTimeout(timeout); };
+  },[api,activity,policy,policyError,prefsAccount,space.members,sharingPrivate]);
   function popOut(view, params = {}, name = '') {
     const url = new URL(location.pathname, location.origin);
     url.search = new URLSearchParams({ window: view, ...params }).toString();
@@ -761,6 +794,7 @@ function App({ showRelease, showBuddy }) {
             {...shared}
             onDirectory={setDashboardChannels} onVisit={visit}
             onUnread={setConversationUnread}
+            onActivity={detached ? undefined : setActivity}
             showing={view === 'channels'}
             meeting={(ch, mode) => requestMeeting({ ch, mode })}
             selected={channelId}

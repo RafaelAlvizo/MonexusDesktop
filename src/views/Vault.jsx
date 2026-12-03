@@ -103,38 +103,48 @@ function Entry({ api, me, members, folder, kind, onClose, saved }) {
         exclude: [],
       },
     })),
-    [file, pick] = useState(null),
+    [files, pick] = useState([]),
+    completed = React.useRef(new Set()),
+    keys = React.useRef(new Map()),
+    [uploadStatus, setUploadStatus] = useState(''),
     job = useJob(),
     update = (o) => set((current) => ({ ...current, ...o }));
-  function chooseFile(f) {
-    if (!f) return;
-    pick(f);
-    update({ kind: 'upload', name: v.name || f.name });
+  function chooseFiles(list) {
+    const selected=Array.from(list);
+    if (!selected.length) return;
+    pick(selected);
+    update({ kind: 'upload', name: selected[0].name.slice(0,160) });
   }
   const save = () =>
     job.run(async () => {
-      let content = v.text || '';
-      if (v.kind === 'upload') {
-        if (!file || file.size > 3 * 1024 * 1024)
-          throw Error('Choose a file up to 3 MiB.');
-        content = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result.split(',')[1]);
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
+      if (v.kind==='upload' && (!files.length || files.some(f => !f.size || f.size > 3*1024*1024)))
+        throw Error('Choose nonempty files up to 3 MiB each.');
+      for (const [index,file] of (v.kind==='upload' ? files : [null]).entries()) {
+        if (file && completed.current.has(file)) continue;
+        let content = v.text || '';
+        if (v.kind === 'upload') {
+          setUploadStatus((index+1)+' of '+files.length+' · '+file.name);
+          if (!keys.current.has(file)) keys.current.set(file,newId('item'));
+          content = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+          });
+        }
+        await api.command('vault.create', {
+          id: file ? keys.current.get(file) : v.id,
+          name: files.length > 1 && file ? file.name.slice(0,160) : v.name,
+          folder: v.folder,
+          kind: v.kind,
+          rev: v.rev || 0,
+          acl: v.acl,
+          independent: v.independent,
+          content: v.kind === 'folder' ? '' : content,
+          mime: file?.type || 'application/octet-stream',
         });
+        if (file) completed.current.add(file);
       }
-      await api.command('vault.create', {
-        id: v.id,
-        name: v.name,
-        folder: v.folder,
-        kind: v.kind,
-        rev: v.rev || 0,
-        acl: v.acl,
-        independent: v.independent,
-        content: v.kind === 'folder' ? '' : content,
-        mime: file?.type || 'application/octet-stream',
-      });
       saved();
     });
   return (
@@ -156,25 +166,26 @@ function Entry({ api, me, members, folder, kind, onClose, saved }) {
         onPaste={(e) => {
           if (v.kind !== 'folder' && e.clipboardData.files.length) {
             e.preventDefault();
-            chooseFile(e.clipboardData.files[0]);
+            if (!job.busy) chooseFiles(e.clipboardData.files);
           }
         }}
       >
         {v.kind === 'upload' && (
-          <Label name="Choose a file or paste a screenshot · up to 3 MiB">
+          <Label name="Choose files or paste a screenshot · up to 3 MiB each">
             <input
               type="file"
-              onChange={(e) => chooseFile(e.target.files[0])}
+              multiple disabled={job.busy}
+              onChange={(e) => chooseFiles(e.target.files)}
             />
-            {file && <span>{file.name}</span>}
+            {files.length > 1 && <span>{files.length} files selected</span>}
           </Label>
         )}
-        <Label name={v.kind === 'folder' ? 'Folder name' : 'Name'}>
+        {files.length < 2 && <Label name={v.kind === 'folder' ? 'Folder name' : 'Name'}>
           <input
             value={v.name}
             onChange={(e) => update({ name: e.target.value })}
           />
-        </Label>
+        </Label>}
         {v.kind === 'text' && (
           <Label name="Sensitive text">
             <textarea
@@ -194,6 +205,7 @@ function Entry({ api, me, members, folder, kind, onClose, saved }) {
             change={update}
           />
         </details>
+        {uploadStatus && <small role="status">{uploadStatus}</small>}
         <ErrorText error={job.error} />
       </div>
       <footer>

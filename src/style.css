@@ -1991,6 +1991,12 @@ button.activity-row:hover { background: var(--hover); }
 .drive-folders button { display:flex; align-items:center; gap:7px; color:var(--ink); font:inherit; font-size:12px; background:transparent; border:0; padding:7px 9px; width:100%; text-align:left; overflow-wrap:anywhere; border-radius:6px; }
 .drive-folders svg { flex:none; fill:#efc36a; color:#a77e36; }.drive-folders button:hover,.drive-folders button[aria-current] { background:var(--hover); }
 .drive-contents { min-width:0; } @media(max-width:760px){.drive-body{grid-template-columns:minmax(0,1fr);}.drive-folders{display:none;}}
+.drive-explorer [data-drop="move"],.drive-explorer [data-drop="upload"] { outline:2px solid var(--accent); outline-offset:-2px; background:var(--hover); }
+.drive-explorer [data-drop="before"] { box-shadow:inset 0 3px var(--accent); }
+.drive-explorer [data-drop="after"] { box-shadow:inset 0 -3px var(--accent); }
+.drive-grid [data-drop="before"] { box-shadow:inset 3px 0 var(--accent); }
+.drive-grid [data-drop="after"] { box-shadow:inset -3px 0 var(--accent); }
+@media(max-width:760px){.drive-folders{display:flex;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);}.drive-folders button{width:auto;flex:none;}}
 
 .chat-alerts { position:fixed; z-index:2500; right:14px; bottom:14px; width:min(355px,94vw); display:grid; gap:7px; }
 .chat-alert { position:relative; background:var(--paper); color:var(--ink); padding:15px; border:1px solid var(--line); border-radius:12px; box-shadow:0 5px 24px #0002; }

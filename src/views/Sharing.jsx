@@ -369,7 +369,7 @@ export function FolderPicker({ api, action, area, current, exclude, change, init
       {open && (
         <div className="panel stack">
           <div className="folder-path">
-            <button onClick={() => setPath([])}>Top level</button>
+            <button onClick={() => setPath([])}>{area === 'drive' ? 'Drive' : 'Top level'}</button>
             {path.map((n, i) => (
               <button key={n.id} onClick={() => setPath(path.slice(0, i + 1))}>
                 {' '}
@@ -390,7 +390,7 @@ export function FolderPicker({ api, action, area, current, exclude, change, init
           <Btn
             disabled={busy || folders.loading || !!folders.error || folder === current}
             onClick={() => {
-              change(folder, path.at(-1)?.name || 'Top level');
+              change(folder, path.at(-1)?.name || (area === 'drive' ? 'Drive' : 'Top level'));
               if (!initiallyOpen) show(false);
             }}
           >
@@ -416,17 +416,15 @@ export function MoveItem({ api, item, vault = false, close, saved }) {
         <FolderPicker
           api={api}
           area={item.area}
-          current={item.folder}
+          current={item.topLevel ? null : item.folder}
           exclude={item.id}
           initiallyOpen
           busy={job.busy}
           action={vault ? 'vault.list' : 'library.list'}
           change={(folder) =>
             job.run(async () => {
-              await api.command(vault ? 'vault.permissions' : 'library.save', {
-                ...item,
-                folder,
-              });
+              if (item.area === 'drive') await api.command('library.move',{id:item.id,rev:item.rev || 0,folder});
+              else await api.command(vault ? 'vault.permissions' : 'library.save',{...item,folder});
               saved();
             })
           }
