@@ -66,7 +66,10 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $payload = Join-Path $output ('payload-' + [guid]::NewGuid().ToString('N') + '.zip')
 [IO.Compression.ZipFile]::CreateFromDirectory($stage,$payload,[IO.Compression.CompressionLevel]::Optimal,$false)
 $installer = Join-Path $release 'Monexus-Workspace-Setup-x64.exe'
+$previousLauncher = Join-Path $output 'Monexus.PreviousLauncher.exe'
+& $compiler @baseArgs "/out:$previousLauncher" $versionSource (Join-Path $rootPath 'desktop\PreviousLauncher.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Previous-version launcher compilation failed.' }
 $setupArgs = @("/out:$installer",$versionSource,'/r:System.Web.Extensions.dll',"/resource:$payload,payload",'/r:Microsoft.CSharp.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll',"$rootPath\desktop\Setup.cs")
-& $compiler @baseArgs @setupArgs $catalog $pluginHost '/r:System.Net.Http.dll' "/resource:$bootstrapper,webview2-installer" "/win32manifest:$rootPath\desktop\setup.manifest" (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\InstallerShortcuts.cs') (Join-Path $rootPath 'desktop\WebViewPrerequisite.cs') (Join-Path $rootPath 'desktop\SetupWizard.cs')
+& $compiler @baseArgs @setupArgs $catalog $pluginHost '/r:System.Net.Http.dll' "/resource:$bootstrapper,webview2-installer" "/resource:$previousLauncher,previous-launcher" "/win32manifest:$rootPath\desktop\setup.manifest" (Join-Path $rootPath 'desktop\ReleaseCheck.cs') (Join-Path $rootPath 'desktop\DesktopReport.cs') (Join-Path $rootPath 'desktop\InstallPaths.cs') (Join-Path $rootPath 'desktop\InstallerShortcuts.cs') (Join-Path $rootPath 'desktop\WebViewPrerequisite.cs') (Join-Path $rootPath 'desktop\SetupWizard.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
 Get-Item $installer | Select-Object FullName,Length

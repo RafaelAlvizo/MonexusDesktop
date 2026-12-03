@@ -1,6 +1,8 @@
 using System;
+using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
@@ -12,11 +14,25 @@ internal sealed class ReleaseCheck : IDisposable {
     DateTime checkedAt;
     string available = "";
 
-    internal static string Newer(Uri location, Version installed) {
-        if (location == null || !location.IsAbsoluteUri || location.Scheme != "https" || location.Host != "github.com") return "";
-        var match = Published.Match(location.AbsolutePath);
+    internal static Version PublishedVersion(Uri location) {
         Version version;
-        return match.Success && Version.TryParse(match.Groups[1].Value, out version) && version > installed ? version.ToString() : "";
+        if (location != null && location.IsAbsoluteUri && location.Scheme == "https" && location.IsDefaultPort && location.Host == "github.com") {
+            var match = Published.Match(location.AbsolutePath);
+            if (match.Success && Version.TryParse(match.Groups[1].Value, out version)) return version;
+        }
+        throw new InvalidDataException("GitHub did not identify a published Monexus installer.");
+    }
+    internal async Task<Version> Latest() {
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        using (var request = new HttpRequestMessage(HttpMethod.Head, Asset)) {
+            request.Headers.UserAgent.ParseAdd("MonexusWorkspace/" + BuildVersion.Value);
+            request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
+            using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false)) {
+                if ((int)response.StatusCode < 300 || (int)response.StatusCode >= 400)
+                    throw new HttpRequestException("GitHub did not return the latest installer (HTTP " + (int)response.StatusCode + ").");
+                return PublishedVersion(response.Headers.Location);
+            }
+        }
     }
     internal Task<string> Check() {
         if (pending != null && !pending.IsCompleted) return pending;
@@ -25,16 +41,10 @@ internal sealed class ReleaseCheck : IDisposable {
         return pending = Fetch();
     }
     async Task<string> Fetch() {
-        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         try {
-            using (var request = new HttpRequestMessage(HttpMethod.Head, Asset)) {
-                request.Headers.UserAgent.ParseAdd("MonexusWorkspace/" + BuildVersion.Value);
-                using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead)) {
-                    if ((int)response.StatusCode >= 300 && (int)response.StatusCode <= 399)
-                        available = Newer(response.Headers.Location, new Version(BuildVersion.Value));
-                }
-            }
-        } catch (HttpRequestException) {} catch (OperationCanceledException) {}
+            var version = await Latest();
+            available = version > new Version(BuildVersion.Value) ? version.ToString() : "";
+        } catch (HttpRequestException) {} catch (OperationCanceledException) {} catch (InvalidDataException) {}
         return available;
     }
     public void Dispose() { client.Dispose(); }

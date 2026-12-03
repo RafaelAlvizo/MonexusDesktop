@@ -558,6 +558,7 @@ internal class WorkspaceWindow : Form {
             if (await Task.WhenAny(ready.Task, Task.Delay(25000)) != ready.Task)
                 throw new TimeoutException("The bundled workspace did not finish rendering.");
             await ready.Task;
+            if (report != null) report.Write("Verified workspace startup for " + Application.ExecutablePath);
             verificationResult = 0;
         } catch (Exception error) {
             restartForScaling = controllerConflict && !switchedScaling;
@@ -676,6 +677,7 @@ internal class WorkspaceWindow : Form {
                         Version confirmed;
                         string argsUpdate = msg.ContainsKey("version") && Version.TryParse(Convert.ToString(msg["version"]),out confirmed)
                             ? "/update /confirmed:"+confirmed.ToString() : "/update";
+                        argsUpdate += " /running:" + BuildVersion.Value;
                         if(File.Exists(setup))InstallPaths.StartInstalledExecutable(setup,argsUpdate);
                         else MessageBox.Show(this,"Run the Monexus Workspace installer to enable updates.");
                     }

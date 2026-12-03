@@ -123,6 +123,9 @@ jobs:
     needs: build
     runs-on: windows-2022
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: windows-installer
@@ -143,6 +146,9 @@ jobs:
           $blocked = Start-Process $previous -ArgumentList '/quiet' -WindowStyle Hidden -Wait -PassThru
           if ($blocked.ExitCode -eq 0) { throw 'Expected the 1.4.19 profile check to block setup.' }
           $installer = Get-Item 'Monexus-Workspace-Setup-x64.exe'
+          $record = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/MonexusWorkspace'
+          powershell -NoProfile -File ./tests/windows-update.ps1 -Installer $installer.FullName -InstallRoot $record.InstallLocation -BeforeUpgrade
+          if ($LASTEXITCODE -ne 0) { throw 'The updater did not detect the legacy workspace.' }
           $upgrade = Start-Process $installer.FullName -ArgumentList '/quiet' -WindowStyle Hidden -Wait -PassThru
           $record = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/MonexusWorkspace'
           $version = $installer.VersionInfo.FileVersionRaw.ToString(3)
@@ -150,6 +156,8 @@ jobs:
               $record.DesktopShortcut -ne 0 -or (Get-Content -Raw $marker).Trim() -ne 'existing profile') {
             throw 'Upgrade after a failed profile check did not preserve the profile and shortcut choice.'
           }
+          powershell -NoProfile -File ./tests/windows-update.ps1 -Installer $installer.FullName -InstallRoot $record.InstallLocation
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows update regression checks failed.' }
   publish:
     needs: [build, upgrade]
     runs-on: ubuntu-latest
