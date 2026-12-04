@@ -1,6 +1,6 @@
 {
   "name": "Monexus Workspace",
-  "version": "1.5.9",
+  "version": "1.5.10",
   "transport": "streamable-http",
   "endpoint": "https://us-central1-monexus-main-db.cloudfunctions.net/assistantMcp",
   "authentication": "Bearer personal access token",
@@ -181,7 +181,7 @@
     },
     {
       "name": "list_tickets",
-      "description": "Read tickets on one board.",
+      "description": "Read tickets on one board. Supply column to list its cards in board order. Use next as the cursor.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -189,6 +189,9 @@
             "type": "string"
           },
           "cursor": {
+            "type": "string"
+          },
+          "column": {
             "type": "string"
           }
         },
@@ -595,13 +598,12 @@
     },
     {
       "name": "save_ticket",
-      "description": "Create or edit a ticket. Use a unique ID for a new ticket and supply the current revision for an edit.",
+      "description": "Create or edit a ticket. Edits require the current revision. Pass assignees as a complete list of board member IDs, or [] to clear. Use before or after with a ticket ID in the destination column to order cards. Omitted fields are preserved.",
       "inputSchema": {
         "type": "object",
         "required": [
           "board",
-          "id",
-          "values"
+          "id"
         ],
         "additionalProperties": false,
         "properties": {
@@ -615,9 +617,26 @@
             "type": "object"
           },
           "rev": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 9007199254740991
           },
           "column": {
+            "type": "string"
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "before": {
+            "type": "string"
+          },
+          "after": {
             "type": "string"
           }
         }

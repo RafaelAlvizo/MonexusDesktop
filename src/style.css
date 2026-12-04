@@ -679,6 +679,9 @@ main {
   border-color: #91ac9a;
   box-shadow: 0 3px 9px #17362615;
 }
+.ticket-card.drop-before { box-shadow: 0 -3px var(--accent, #329167); }
+.ticket-card.drop-after { box-shadow: 0 3px var(--accent, #329167); }
+.card-assignees { display: flex; flex-wrap: wrap; gap: 4px 9px; }
 .card-top,
 .card-bottom,
 .card-person,

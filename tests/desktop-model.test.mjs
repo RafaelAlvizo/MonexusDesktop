@@ -8,12 +8,35 @@ import { capturePreferredDevice } from '../src/meetingPreferences.mjs';
 import { displayPicker } from '../src/displayPicker.mjs';
 import {
   boardTemplate, withPause, updateTicketTimer, inboxSection, deliveryFor, defaultPrefs,
+  betweenOrderKeys, compareTicketOrder, ticketOrderKey, ticketAssignees, ticketFieldValue, fieldText,
   aggregatePresence, channelAllows, onlineMode, presenceStates,
   figmaEmbed,cleanAcl,mayContribute,
 } from '../functions/core/model.mjs';
 import { subscribeWithFallback } from '../src/realtime.mjs';
 import { conversationReactions, displayedReactions } from '../src/reactionQueue.mjs';
 import { conversationOutbox } from '../src/chatOutbox.mjs';
+
+test('card order can repeatedly split either side of a legacy ticket without changing its number', () => {
+  const legacy = {id:'older',seq:1}, newer = {id:'newer',seq:2};
+  const prefix = ticketOrderKey(legacy).slice(0,16);
+  let lower = '', upper;
+  for (let i=0; i<150; i++) {
+    const before = betweenOrderKeys(lower,'5'), after = betweenOrderKeys('5',upper);
+    assert(lower < before && before < '5' && '5' < after && (!upper || after < upper));
+    lower = before; upper = after;
+  }
+  const above = {id:'above',seq:3,orderKey:prefix+lower}, below = {id:'below',seq:4,orderKey:prefix+upper};
+  assert.deepEqual([legacy,above,newer,below].sort(compareTicketOrder).map(t=>t.id), ['newer','above','older','below']);
+});
+
+test('assignee display and filtering include every selected member and read older tickets', () => {
+  const field = {key:'assignee',kind:'person'}, members = [{id:'a',name:'Ada'},{id:'b',name:'Ben'}];
+  const legacy = {values:{assignee:'a'}}, shared = {...legacy,assignees:['a','b']};
+  assert.deepEqual(ticketAssignees(legacy),['a']);
+  assert.deepEqual(ticketAssignees({values:{}}),[]);
+  assert.equal(fieldText(field,ticketFieldValue(shared,field),members),'Ada, Ben');
+  assert.equal(fieldText(field,ticketFieldValue(shared,field),members.slice(1)),'Former member, Ben');
+});
 import { unreadReminderPlan } from '../src/dmReminders.mjs';
 import { conversationProgress, validFormat } from '../functions/core/chat.mjs';
 import { shiftFormats, textChange, toggleFormat, trimChat } from '../src/chatFormatting.mjs';

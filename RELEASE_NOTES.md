@@ -1,10 +1,8 @@
-## Drive and uploads
+## Member passwords
 
-- In Drive, choose **New top-level folder** to create a location alongside Drive. Drag files or folders onto a folder to move them. Drag to an item’s edge to change your **Custom order** on this computer.
-- Right-click a Drive file or folder and choose **Delete**. Deleting a folder asks for confirmation and removes everything inside it.
-- Select multiple files in **Upload file** in Drive, Documentation or Sensitive data. In Drive, you can also drop files from Windows File Explorer onto a folder.
-- Active members can upload by default. Admins can set exceptions for each resource in **Settings → Access controls** or **Administration → Access controls**.
+- In **Administration → Members**, choose the key beside a member’s name. Type a new password or choose **Generate password**, copy it to share with the member, then choose **Set password**. They can sign in immediately without an email confirmation.
 
-## Direct messages
+## Boards and tickets
 
-- After a DM has been unread for ten minutes, Monexus shows a reminder with the sender’s name. The banner respects your notification settings and keeps message text private.
+- Drag a ticket to the top or bottom half of another card to place it above or below that card. The whole board sees the saved order.
+- Open a ticket’s **Assignee** field and select one or more teammates. Board cards and list view show the assignees, and the assignee filter finds tickets shared with that person.

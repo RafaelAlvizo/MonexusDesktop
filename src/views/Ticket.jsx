@@ -11,7 +11,7 @@ import {
 import {
   allows,
   level,
-  ticketKey,
+  ticketKey, ticketAssignees,
   newId,
   empty,
 } from '../../functions/core/model.mjs';
@@ -84,6 +84,13 @@ function RecordedTime({ board, ticket, 'aria-labelledby': labelId }) {
 }
 function Input({ f, v, change, disabled, people, creating, 'aria-labelledby': labelId }) {
   const shared = { disabled, required: f.required, 'aria-labelledby': labelId };
+  if (f.key === 'assignee' && f.kind === 'person') {
+    const selected = v || [];
+    const options = people.map(m => ({id:m.id, label:m.name, active:m.active}));
+    for (const uid of selected) if (!options.some(o => o.id === uid))
+      options.push({id:uid, label:'Former member', active:false});
+    return <LabelSelect {...{options, change, disabled, labelId}} value={selected}/>;
+  }
   if (f.kind === 'longtext')
     return <DescriptionField name={f.label} value={v ?? ''} change={change} disabled={disabled} initiallyEditing={creating} aria-labelledby={labelId}/>;
   if (f.kind === 'select' || f.kind === 'person')
@@ -253,7 +260,8 @@ export default function Ticket({
 }) {
   const [t, setTicket] = useState(initial), [saveState, setSaveState] = useState(initial ? 'Saved' : 'Enter a title to start');
   const [tab, setTab] = useState('Details'),
-    [vals, setVals] = useState({ ...t?.values }),
+    [vals, setVals] = useState(() => ({ ...t?.values, ...(t?.values.assignee && board.fields.some(f =>
+      f.key === 'assignee' && f.kind === 'person') && {assignee:ticketAssignees(t)}) })),
     [status, move] = useState(t?.column || column),
     [parent, setParent] = useState(t?.parent || ''),
     [links, setLinks] = useState(t?.links || []),
@@ -264,8 +272,8 @@ export default function Ticket({
     canAttach = allows(role, board.policy.attach),
     people = members.filter(
       (m) =>
-        board.memberIds.includes(m.id) || Object.values(vals).includes(m.id),
-    );
+        board.memberIds.includes(m.id) || Object.values(vals).flat().includes(m.id),
+    ).map(m => ({...m, active:m.active && board.memberIds.includes(m.id)}));
   const [parentNumber, setParentNumber] = useState(''),
     [foundParent, setFoundParent] = useState(null);
   const identity = useRef(initial?.id || newId('t'));
@@ -288,7 +296,8 @@ export default function Ticket({
         Object.entries(current.values).filter(
           ([field, value]) =>
             !(board.timing?.enabled && field === 'actual') &&
-            JSON.stringify(value) !== JSON.stringify(prior?.values[field]),
+            JSON.stringify(value) !== JSON.stringify(field === 'assignee' && Array.isArray(value)
+              ? ticketAssignees(prior) : prior?.values[field]),
         ),
       );
       setSaveState('Saving…');
@@ -344,7 +353,7 @@ export default function Ticket({
                 .filter((f) => f.enabled)
                 .map((f) => (
                   <FieldLabel
-                    group={f.kind === 'multi' || f.kind === 'longtext'}
+                    group={f.kind === 'multi' || f.kind === 'longtext' || (f.key === 'assignee' && f.kind === 'person')}
                     key={f.key}
                     name={f.label + (f.required ? ' *' : '')}
                     wide={

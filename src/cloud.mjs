@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { subscribeWithFallback } from './realtime.mjs';
-import { aggregatePresence, inboxSection, defaultPrefs, onlineMode, presenceExpiresAt, withPause } from '../functions/core/model.mjs';
+import { aggregatePresence, inboxSection, defaultPrefs, onlineMode, presenceExpiresAt, withPause, compareTicketOrder } from '../functions/core/model.mjs';
 import {
   getAuth,
   createUserWithEmailAndPassword,
@@ -425,32 +425,35 @@ async function getWorkspace(user) {
         cb(snap.val() || 0),
       );
     },
-    watchBoard(board, count, cb, fail, stages) {
+    watchBoard(board, count, cb, fail, stages, placedCounts = {}) {
       const base = f.collection(db, 'boards', board, 'tickets');
       const groupIds = [];
       for (let i = 0; i < stages.length; i += 30)
         groupIds.push(stages.slice(i, i + 30));
-      const results = groupIds.map(() => []);
+      const queries = [];
+      for (const ids of groupIds) {
+        const column = f.where('column', 'in', ids);
+        const placed = ids.reduce((n, col) => n + (placedCounts[col] || 0), 0);
+        // Moved cards can occupy the front of either index. Include enough untouched
+        // sequence numbers to fill the page even when those cards moved to the bottom.
+        queries.push(f.query(base, column, f.orderBy('seq', 'desc'), f.limit(count + placed)));
+        if (placed) queries.push(f.query(base, column, f.orderBy('orderKey'), f.limit(count)));
+      }
+      const results = queries.map(() => null);
       if (!groupIds.length) {
         cb([]);
         return () => {};
       }
-      const subs = groupIds.map((ids, index) =>
+      const subs = queries.map((query, index) =>
         f.onSnapshot(
-          f.query(
-            base,
-            f.where('column', 'in', ids),
-            f.orderBy('seq', 'desc'),
-            f.limit(count),
-          ),
+          query,
           (snap) => {
             results[index] = snap.docs.map((d) => d.data());
-            cb(
-              results
-                .flat()
-                .sort((a, b) => b.seq - a.seq)
-                .slice(0, count),
-            );
+            if (results.some(rows => rows === null)) return;
+            const unique = new Map();
+            for (const t of results.flat())
+              if (!unique.has(t.id) || unique.get(t.id).rev < t.rev) unique.set(t.id,t);
+            cb([...unique.values()].sort(compareTicketOrder).slice(0, count));
           },
           fail,
         ),

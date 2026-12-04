@@ -64,6 +64,86 @@ async function call(token, name, args) {
   assert.equal(res.status, 200, name + ' HTTP ' + res.status);
   return (await res.json()).result;
 }
+async function verifyTicketAndPasswordChanges({owner,member,outside,t,m,o,use,denied}) {
+  const {boardTemplate} = await import('../functions/core/model.mjs');
+  const orderBoard = 'ordered_' + Date.now();
+  await command(owner,'board.create',{id:orderBoard,config:boardTemplate(),members:{[member]:'editor'}});
+  const save = args => use(m,'save_ticket',{board:orderBoard,...args});
+  await save({id:'first',rev:null,values:{title:'First',assignee:member}});
+  await save({id:'second',values:{title:'Second'}});
+  let first = await save({id:'first',rev:1,before:'second',assignees:[member,owner]});
+  assert.equal(first.seq,1);
+  assert.deepEqual(first.assignees,[member,owner]);
+  assert.equal(first.values.assignee,member);
+  assert.deepEqual((await use(m,'get_ticket',{board:orderBoard,ticket:'first'})),first);
+  const columnTickets = async column => (await use(m,'list_tickets',{board:orderBoard,column})).items;
+  assert.deepEqual((await columnTickets('todo')).map(t=>t.id),['first','second']);
+  await denied(m,'save_ticket',{board:orderBoard,id:'first',rev:1,after:'second'});
+  await denied(m,'save_ticket',{board:orderBoard,id:'first',rev:2,assignees:[outside]});
+  await denied(m,'save_ticket',{board:orderBoard,id:'first',rev:2,assignees:[member,member]});
+  first = await command(member,'ticket.save',{board:orderBoard,id:'first',rev:2,
+    values:{title:'Legacy edit',assignee:member},returnTicket:true});
+  assert.deepEqual(first.assignees,[member,owner]);
+  first = await save({id:'first',rev:3,after:'second',assignees:[]});
+  assert.deepEqual(first.assignees,[]);
+  assert.deepEqual((await columnTickets('todo')).map(t=>t.id),['second','first']);
+  await save({id:'second',rev:1,column:'doing'});
+  await save({id:'first',rev:4,column:'doing',before:'second'});
+  assert.deepEqual((await columnTickets('doing')).map(t=>t.id),['first','second']);
+  await denied(m,'list_tickets',{board:orderBoard,column:'backlog'});
+  await denied(o,'save_ticket',{board:orderBoard,id:'first',rev:5,after:'second'});
+  const {dispatch} = await import('../functions/mcp/webhooks.mjs');
+  const hook = await use(m,'register_webhook',{url:'https://example.com/board-check',events:['ticket.updated']});
+  const event = {id:orderBoard+'_update',time:new Date(Date.now()+1000).toISOString(),
+    params:{board:orderBoard,ticket:'first'},data:{before:{data:()=>({rev:4})},after:{data:()=>({rev:5})}}};
+  let deliveries = 0;
+  for(let attempt = 0; attempt < 2; attempt++) await dispatch('ticket',event, async (sub,payload) => {
+    assert.equal(sub.id,hook.id);assert.equal(payload.type,'ticket.updated');
+    assert.equal(payload.board,orderBoard);assert.equal(payload.ticket,'first');
+    assert(!Object.hasOwn(payload,'values'));deliveries++;return 202;
+  });
+  assert.equal(deliveries,1);
+  const {mcpTicketEvent} = await import('../functions/index.mjs');
+  assert.equal(deps('@google-cloud/functions-framework/testing').getFunction('mcpTicketEvent'),mcpTicketEvent);
+  const source='//firestore.googleapis.com/projects/demo-monexus/databases/(default)';
+  const document='boards/'+orderBoard+'/tickets/first', packetId=orderBoard+'_packet';
+  const snapshot=rev=>({name:source.slice('//firestore.googleapis.com/'.length)+'/documents/'+document,
+    fields:{rev:{integerValue:String(rev)}},createTime:event.time,updateTime:event.time});
+  const https=require('node:https'), originalRequest=https.request;
+  let posted=0;
+  try {
+    https.request=function(url,options,callback){
+      if(url.hostname!=='example.com')return originalRequest.apply(this,arguments);
+      const request=new (require('node:events').EventEmitter)();
+      request.end=body=>{
+        const payload=JSON.parse(body);
+        assert.equal(payload.type,'ticket.updated');assert.equal(payload.ticket,'first');
+        assert.equal(payload.board,orderBoard);posted++;callback({statusCode:202,destroy(){}});request.emit('close');
+      };
+      return request;
+    };
+    const packet={specversion:'1.0',id:packetId,type:'google.cloud.firestore.document.v1.written',source,time:event.time,
+      database:'(default)',namespace:'(default)',project:'demo-monexus',document,datacontenttype:'application/json',
+      data:{oldValue:snapshot(4),value:snapshot(5)}};
+    await mcpTicketEvent(packet);await mcpTicketEvent(packet);
+    assert.equal(posted,1);
+  } finally {https.request=originalRequest;}
+  await use(m,'delete_webhook',{id:hook.id,rev:1});
+  const target = await setup('member'), admin = await setup('admin');
+  const reset = (actor,target,password) => command(actor,'member.password',{member:target,password});
+  await assert.rejects(reset(member,target,'local-fixture-replacement'));
+  await assert.rejects(reset(admin,owner,'local-fixture-replacement'));
+  await assert.rejects(reset(admin,admin,'local-fixture-replacement'));
+  await assert.rejects(reset(admin,target,'123'));
+  await denied(t,'workspace_action',{action:'member.password',parameters:{member:target,password:'local-fixture-replacement'}});
+  assert.equal(await reset(admin,target,'local-fixture-replacement'),true);
+  const login = password => post('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=local',
+    {email:target+'@test.invalid',password,returnSecureToken:true});
+  assert(!(await login('local-emulator-pass')).ok);
+  assert((await login('local-fixture-replacement')).ok);
+  assert(!(await fs.doc('members/'+target).get()).get('password'));
+  assert.equal(await reset(owner,admin,'owner-selected-fixture'),true);
+}
 async function check() {
   const rtdb = deps('firebase-admin/database').getDatabaseWithUrl(
     'http://127.0.0.1:9000/?ns=demo-monexus-default-rtdb',
@@ -107,6 +187,7 @@ async function check() {
   };
   const denied = async (token, name, p) =>
     assert.equal((await call(token, name, p)).isError, true, name);
+  await verifyTicketAndPasswordChanges({owner,member,outside,t,m,o,use,denied});
   const rootId = 'drive_' + Date.now(), nested = rootId + '_nested', fileId = rootId + '_file';
   const library = (token,action,parameters) => use(token,'workspace_action',{action,parameters});
   await use(t,'save_library_item',{id:rootId,area:'drive',kind:'folder',name:'Location',topLevel:true,acl:{everyone:true}});

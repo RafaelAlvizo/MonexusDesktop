@@ -23,7 +23,7 @@ import {
   allows,
   level,
   isAdmin,
-  ticketKey,
+  ticketKey, ticketAssignees, ticketFieldValue,
   fieldText,
   empty,
   newId,
@@ -39,22 +39,34 @@ import {
 } from '../ui.jsx';
 const Ticket = lazy(() => import('./Ticket.jsx')),
   Config = lazy(() => import('./BoardConfig.jsx'));
-function TicketCard({ t, board, members, open, canMove, menu }) {
+const ticketDragType = 'application/x-monexus-ticket';
+function dropSide(e) {
+  const box = e.currentTarget.getBoundingClientRect();
+  return e.clientY < box.top + box.height / 2 ? 'before' : 'after';
+}
+function TicketCard({ t, board, members, open, canMove, menu, marker, mark, move, endDrag }) {
   const fields = board.fields.filter(
       (f) => f.enabled && f.card && !empty(t.values[f.key]),
     ),
     has = (k) => fields.some((f) => f.key === k);
-  const person = members.find((m) => m.id === t.values.assignee);
+  const assignees = ticketAssignees(t);
   return (
     <button
       type="button"
-      className="ticket-card"
+      className={'ticket-card' + (marker?.id === t.id ? ' drop-' + marker.side : '')}
       onContextMenu={e => menu(e,t)}
       draggable={canMove}
       onDragStart={(e) => {
         e.dataTransfer.setData('text/plain', t.id);
+        e.dataTransfer.setData(ticketDragType, t.id);
         e.dataTransfer.effectAllowed = 'move';
       }}
+      onDragEnd={endDrag}
+      onDragOver={e => {
+        if (!canMove || !e.dataTransfer.types.includes(ticketDragType)) return;
+        e.preventDefault(); e.stopPropagation(); mark({id:t.id, side:dropSide(e)});
+      }}
+      onDrop={e => { e.stopPropagation(); move(e, t.column, t.id, dropSide(e)); }}
       onClick={() => open(t)}
     >
       <div className="card-top">
@@ -92,10 +104,12 @@ function TicketCard({ t, board, members, open, canMove, menu }) {
       {(has('assignee') || has('estimate')) && (
         <div className="card-bottom">
           {has('assignee') ? (
-            <span className="card-person">
-              <Avatar person={person} small />
-              {person?.name.split(' ')[0] || 'Former member'}
-            </span>
+            <span className="card-assignees">{assignees.map(uid => {
+              const person = members.find(m => m.id === uid);
+              return <span key={uid} className="card-person" title={person?.name || 'Former member'}>
+                <Avatar person={person} small />{person?.name.split(' ')[0] || 'Former member'}
+              </span>;
+            })}</span>
           ) : (
             <span />
           )}
@@ -188,6 +202,7 @@ export default function Board({
     [config, setConfig] = useState(''),
     [ticket, edit] = useState(null),
     [hover, over] = useState(''),
+    [marker, mark] = useState(null),
     [err, error] = useState('');
   useEffect(() => {
     if (newBoard) {
@@ -209,8 +224,9 @@ export default function Board({
       backlog && isAdmin(me)
         ? ['backlog']
         : board.columns.filter((c) => c.id !== 'backlog').map((c) => c.id),
+      board.placedCounts,
     );
-  }, [api, board?.id, board?.rev, limit, backlog, me?.role]);
+  }, [api, board?.id, board?.rev, JSON.stringify(board?.placedCounts), limit, backlog, me?.role]);
   useEffect(() => {
     if (
       board &&
@@ -277,14 +293,14 @@ export default function Board({
               : t.values.due >= day(today) && t.values.due <= day(week)))) &&
       (!person ||
         (person === '_unassigned'
-          ? !t.values.assignee
-          : t.values.assignee === person)) &&
+          ? ticketAssignees(t).length === 0
+          : ticketAssignees(t).includes(person))) &&
       (!search ||
         [
           ticketKey(board, t),
           ...board.fields
             .filter((f) => f.enabled)
-            .map((f) => fieldText(f, t.values[f.key], members)),
+            .map((f) => fieldText(f, ticketFieldValue(t,f), members)),
         ]
           .join(' ')
           .toLowerCase()
@@ -301,19 +317,26 @@ export default function Board({
       : (board?.columns || []).filter((c) => c.id !== 'backlog');
   const total = stages.reduce((n, c) => n + (board?.counts?.[c.id] || 0), 0),
     people = members.filter((m) => m.active && board?.memberIds.includes(m.id));
-  const move = async (e, col) => {
+  const endDrag = () => { over(''); mark(null); };
+  const move = async (e, col, anchor, side) => {
     e.preventDefault();
-    over('');
+    endDrag();
     const t = tickets.find(
-      (t) => t.id === e.dataTransfer.getData('text/plain'),
+      (t) => t.id === e.dataTransfer.getData(ticketDragType),
     );
-    if (!t || t.column === col || !canMove) return;
+    if (!t || anchor === t.id || !canMove) return;
+    if (!anchor) {
+      anchor = visible.filter(item => item.column === col).at(-1)?.id;
+      side = 'after';
+      if (t.column === col && (!anchor || anchor === t.id)) return;
+    }
     try {
       await api.command('ticket.save', {
         board: board.id,
         id: t.id,
         rev: t.rev,
         column: col,
+        ...(anchor && { [side]: anchor }),
       });
     } catch (e) {
       tell(e);
@@ -545,8 +568,9 @@ export default function Board({
                     key={col.id}
                     className={'lane ' + (hover === col.id ? 'dragging' : '')}
                     onDragOver={(e) => {
-                      if (canMove) {
+                      if (canMove && e.dataTransfer.types.includes(ticketDragType)) {
                         e.preventDefault();
+                        mark(null);
                         over(col.id);
                       }
                     }}
@@ -575,7 +599,7 @@ export default function Board({
                       {items.map((t) => (
                         <TicketCard
                           key={t.id}
-                          {...{ t, board, members, canMove }} menu={ticketMenu}
+                          {...{ t, board, members, canMove, marker, mark, move, endDrag }} menu={ticketMenu}
                           open={(t) => edit({ t })}
                         />
                       ))}
@@ -621,7 +645,7 @@ export default function Board({
                         .filter((f) => f.key !== 'title' && f.enabled && f.card)
                         .map((f) => (
                           <td key={f.key}>
-                            {fieldText(f, t.values[f.key], members) || '—'}
+                            {fieldText(f, ticketFieldValue(t,f), members) || '—'}
                           </td>
                         ))}
                     </tr>

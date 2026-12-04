@@ -1,6 +1,6 @@
 import {Roles} from './Sharing.jsx';
 import React, { useState } from 'react';
-import { Plus, Settings2, Trash2, ShieldCheck } from 'lucide-react';
+import { Plus, Settings2, Trash2, ShieldCheck, KeyRound } from 'lucide-react';
 import { githubEvents, eventNames, deliveryAudience } from '../../functions/core/model.mjs';
 import {
   Btn,
@@ -17,6 +17,38 @@ import {
 } from '../ui.jsx';
 import { Contributions } from './ConnectionSettings.jsx';
 import { DeliveryOptions } from './Preferences.jsx';
+function MemberPassword({ api, member, close, saved }) {
+  const [password, setPassword] = useState(''), [visible, show] = useState(false);
+  const [copied, setCopied] = useState(false), job = useJob();
+  function change(value) { setPassword(value); setCopied(false); }
+  function generate() {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    change(Array.from(crypto.getRandomValues(new Uint8Array(24)), n => alphabet[n % 64]).join(''));
+    show(true);
+  }
+  return <Modal title="Set password" subtitle={member.email} onClose={() => !job.busy && close()}>
+    <form onSubmit={e => { e.preventDefault(); job.run(async () => {
+      await api.command('member.password', {member: member.id, password});
+      saved();
+    }); }}>
+      <div className="form-body stack">
+        <p>{member.name} can sign in with the new password as soon as you save it. Share it with them directly.</p>
+        <Label name="New password"><input autoFocus type={visible ? 'text' : 'password'} autoComplete="new-password"
+          required minLength={6} maxLength={128} value={password} disabled={job.busy} onChange={e => change(e.target.value)} /></Label>
+        <div className="row wrap">
+          <Btn disabled={job.busy} onClick={generate}>Generate password</Btn>
+          <Btn disabled={!password || job.busy} onClick={() => show(!visible)}>{visible ? 'Hide' : 'Show'}</Btn>
+          <Btn disabled={!password || job.busy} onClick={() => job.run(async () => {
+            await navigator.clipboard.writeText(password); setCopied(true);
+          })}>{copied ? 'Copied' : 'Copy password'}</Btn>
+        </div>
+        <ErrorText error={job.error}/>
+      </div>
+      <footer><Btn onClick={close} disabled={job.busy}>Cancel</Btn>
+        <button className="btn primary" disabled={job.busy || password.length < 6}>Set password</button></footer>
+    </form>
+  </Modal>;
+}
 function Member({ api, me, initial, onClose, saved }) {
   const [email, set] = useState(initial?.email || ''),
     [role, choose] = useState(initial?.role || 'member'),
@@ -184,6 +216,7 @@ function Limits({ api, tell, initial }) {
 export default function Admin({ api, me, members, tell, contributions, onProfile }) {
   const [tab, set] = useState('Members'),
     [edit, choose] = useState(undefined),
+    [resetMember, setResetMember] = useState(null),
     loaded = useLoad(
       () =>
         tab === 'GitHub'
@@ -234,11 +267,13 @@ export default function Admin({ api, me, members, tell, contributions, onProfile
               {m.id !== me.id &&
                 m.role !== 'owner' &&
                 (me.role === 'owner' || m.role === 'member') && (
+                  <>{m.active && <IconButton icon={KeyRound} label={'Set password for ' + m.name}
+                    onClick={() => setResetMember(m)} />}
                   <IconButton
                     icon={Settings2}
                     label={'Manage ' + m.name}
                     onClick={() => choose(m)}
-                  />
+                  /></>
                 )}
             </div>
           ))
@@ -264,6 +299,8 @@ export default function Admin({ api, me, members, tell, contributions, onProfile
           }}
         />
       )}
+      {resetMember && <MemberPassword api={api} member={resetMember} close={() => setResetMember(null)}
+        saved={() => { setResetMember(null); tell('Password set for ' + resetMember.email + '.'); }} />}
     </div>
   );
 }

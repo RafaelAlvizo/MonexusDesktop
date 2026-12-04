@@ -402,6 +402,29 @@ export function cleanConfig(input, previous) {
 }
 export const empty = (value) =>
   value == null || value === '' || (Array.isArray(value) && value.length === 0);
+export function ticketAssignees(ticket) {
+  return ticket?.assignees ?? (ticket?.values?.assignee ? [ticket.values.assignee] : []);
+}
+export function ticketFieldValue(ticket, field) {
+  return field.key === 'assignee' && field.kind === 'person' ? ticketAssignees(ticket) : ticket.values[field.key];
+}
+// A sequence owns one 16-digit prefix. Unmoved tickets sit in the middle of their prefix.
+export function ticketOrderKey(ticket) {
+  return ticket.orderKey ?? String(Number.MAX_SAFE_INTEGER - ticket.seq).padStart(16, '0') + '5';
+}
+export function compareTicketOrder(a, b) {
+  const x = ticketOrderKey(a), y = ticketOrderKey(b);
+  return x < y ? -1 : x > y ? 1 : a.id.localeCompare(b.id);
+}
+export function betweenOrderKeys(lower, upper) {
+  let result = '';
+  for (let i = 0; ; i++) {
+    const a = Number(lower[i] || 0), b = upper?.[i] === undefined ? 10 : Number(upper[i]);
+    if (b - a > 1) return result + Math.floor((a + b) / 2);
+    result += a;
+    if (a < b) upper = null;
+  }
+}
 export function ticketValues(board, role, incoming, current = {}) {
   check(
     incoming && typeof incoming === 'object' && !Array.isArray(incoming),
@@ -425,7 +448,11 @@ export function ticketValues(board, role, incoming, current = {}) {
         'Invalid number for ' + f.label + '.',
       );
     if (f.kind === 'check') check(typeof v === 'boolean', 'Invalid checkbox.');
-    if (f.kind === 'person')
+    if (f.kind === 'person' && key === 'assignee' && Array.isArray(v)) {
+      const prior = Array.isArray(current[key]) ? current[key] : [current[key]];
+      check(v.length <= 300 && new Set(v).size === v.length && v.every(uid =>
+        Object.hasOwn(board.members, id(uid)) || prior.includes(uid)), 'Choose distinct board members.');
+    } else if (f.kind === 'person')
       check(Object.hasOwn(board.members, id(v)), 'Assign a board member.');
     if (f.kind === 'date')
       check(
@@ -483,7 +510,8 @@ export const ticketKey = (board, t) =>
 export function fieldText(f, value, members = []) {
   if (empty(value)) return '';
   if (f.kind === 'person')
-    return members.find((m) => m.id === value)?.name || 'Former member';
+    return (Array.isArray(value) ? value : [value])
+      .map(uid => members.find(m => m.id === uid)?.name || 'Former member').join(', ');
   if (f.kind === 'select' || f.kind === 'multi')
     return (Array.isArray(value) ? value : [value])
       .map((v) => f.options.find((o) => o.id === v)?.label || v)
