@@ -290,6 +290,32 @@ test('direct conversations are visible only to participants', () => {
   assert.equal(channelAllows(direct, { id:'alice', active:true }, 'post'), true);
   assert.equal(channelAllows(direct, { id:'other', role:'owner', active:true }), false);
 });
+test('private channels require an invitation even for workspace admins', () => {
+  const ch = {kind:'text',everyone:false,users:{alice:true},permissions:{pin:'admin'}};
+  for (const role of ['owner','admin','member']) {
+    assert.equal(channelAllows(ch,{id:'other',active:true,role}),false);
+    assert.equal(channelAllows(ch,{id:'alice',active:true,role},'pin'),role !== 'member');
+  }
+});
+
+test('a batch of files retries only unfinished attachments on the same message', async () => {
+  const uploaded = [], tick = () => new Promise(resolve => setImmediate(resolve));
+  let attempts = 0, posted;
+  const api = {uid:'me', async command(action,p) { assert.equal(action,'channel.post'); posted=p; },
+    async upload(scope,file) {
+      uploaded.push(file.name);
+      if (file.name === 'two' && !attempts++) throw Error('Connection lost');
+    }};
+  const out = conversationOutbox(api,'chat');
+  out.send({body:'Together'},[{name:'one'},{name:'two'}]);
+  await tick();
+  assert.equal(posted.attachmentCount,2);
+  assert.equal(out.snapshot()[0].phase,'uploadFailed');
+  out.retry(posted.id); await tick();
+  out.observe([{id:posted.id,by:'me'}]);
+  assert.deepEqual(uploaded,['one','two','two']);
+  assert.deepEqual(out.snapshot(),[]);
+});
 
 test('Figma embeds preserve the shared view and stay on the official embed origin', () => {
   const embed = new URL(

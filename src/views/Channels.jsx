@@ -21,7 +21,7 @@ import { conversationReactions, displayedReactions } from '../reactionQueue.mjs'
 import { conversationOutbox } from '../chatOutbox.mjs';
 import { trackViewedConversation } from '../viewedConversation.mjs';
 import { validChatLink } from '../../functions/core/chat.mjs';
-import AttachmentPreview from './AttachmentPreview.jsx';
+import AttachmentPreview, { MediaPlaceholder } from './AttachmentPreview.jsx';
 import React, { useEffect, useLayoutEffect, useState, useRef, useSyncExternalStore } from 'react';
 import {
   Plus,
@@ -67,7 +67,7 @@ function ChannelSettings({ api, initial, members, onClose, saved }) {
             name: '',
             kind: 'text',
             everyone: true,
-            users: [],
+            users: [api.uid],
             permissions: {
               post: 'member',
               react: 'member',
@@ -187,7 +187,7 @@ function LocalFilePreview({ file }) {
   return url ? <img src={url} alt=""/> : null;
 }
 
-function MessageMedia({ api, channel, message }) {
+function LegacyMedia({ api, channel, message }) {
   const files = useLoad(
     () =>
       api.command('file.list', {
@@ -200,10 +200,16 @@ function MessageMedia({ api, channel, message }) {
       {(files.data?.items || []).map((file) => (
         <AttachmentPreview key={file.id} {...{ api, file }} />
       ))}
-      {files.loading && <small>Loading attachment…</small>}
+      {(files.loading || (!files.error && !files.data?.items?.length)) && <MediaPlaceholder />}
       <ErrorText error={files.error} />
     </>
   );
+}
+function MessageMedia({ api, channel, message }) {
+  if (!message.indexedMedia) return <LegacyMedia {...{api,channel,message}}/>;
+  const files = Object.values(message.mediaFiles || {});
+  return <>{files.map(file => <AttachmentPreview key={file.id} {...{api,file}}/>)}
+    {files.length < (message.attachmentCount || 1) && <MediaPlaceholder/>}</>;
 }
 const previews = new WeakMap();
 function recentMessages(api) {
@@ -224,6 +230,8 @@ function Feed({
   initialDraft,
   inboxMessage,
   saveDraft,
+  channels,
+  refreshChannels,
 }) {
   const [recent, setRecent] = useState(
       () => recentMessages(api).get(ch.id) || [],
@@ -232,7 +240,7 @@ function Feed({
     [roster, showRoster] = useState(false),
     [typing, setTyping] = useState({}),
     [clock, tick] = useState(Date.now),
-    typingWriter = useRef(null),
+    typingWriter = useRef(null), clockOffset = useRef(0),
     [older, setOlder] = useState([]),
     [end, setEnd] = useState(false),
     [body, text] = useState(initialDraft?.body || ''),
@@ -253,6 +261,9 @@ function Feed({
     [clearing, setClearing] = useState(false),
     [deleting, confirmDelete] = useState(null),
     [media, showMedia] = useState(''),
+    [forwarding, setForwarding] = useState(null),
+    [destination, chooseDestination] = useState(''),
+    [dragging, setDragging] = useState(false),
     [pinned, onlyPins] = useState(false),
     [historyState, setHistoryState] = useState('loading'),
     [historyAttempt, retryHistory] = useState(0),
@@ -282,10 +293,11 @@ function Feed({
   const query =
     caret < 0 ? null : body.slice(0, caret).match(/(?:^|\s)@([^@\s]*)$/u);
   const candidates = query
-    ? members
+    ? [{id:'@all',name:'all'},...members]
         .filter(
           (m) =>
-            channelAllows(ch, m) &&
+            (m.id === '@all' || channelAllows(ch, m)) &&
+            !tags.some(tag => tag.id === m.id && (tag.end <= caret - query[1].length - 1 || tag.start >= caret)) &&
             m.name.toLowerCase().includes(query[1].toLowerCase()),
         )
         .slice(0, 8)
@@ -356,14 +368,20 @@ function Feed({
   }
   useEffect(() => {
     typingWriter.current = api.typing(ch.id);
-    const off = api.watchTyping(ch.id, setTyping, tell);
-    const interval = setInterval(() => tick(Date.now()), 1200);
+    const off = api.watchTyping(ch.id, rows => { tick(Date.now() + clockOffset.current); setTyping(rows); }, tell);
+    const offClock = api.watchClock(offset => { clockOffset.current = offset; });
     return () => {
       off();
-      clearInterval(interval);
+      offClock();
       typingWriter.current.clear();
     };
   }, [api, ch.id]);
+  useEffect(() => {
+    const expires = Object.values(typing).map(at => at + 6000).filter(at => at > clock);
+    if (!expires.length) return;
+    const timer = setTimeout(() => tick(Date.now() + clockOffset.current),Math.max(1, Math.min(...expires) - Date.now() - clockOffset.current));
+    return () => clearTimeout(timer);
+  },[typing,clock]);
   const typingNames = members
     .filter((m) => m.id !== me.id && typing[m.id] > clock - 6000)
     .map((m) => m.name);
@@ -412,36 +430,17 @@ function Feed({
         setRecent(rows);
       },
       (e) => {
+        if (String(e?.code || e?.message).toLowerCase().includes('permission')) refreshChannels();
         recentMessages(api).delete(ch.id);
         setRecent([]);
         setOlder([]);
         setOpenedPost(null);
         setLiveHistory(false);
-        prefetched.current = false;
         setHistoryState(e?.message || 'Could not load messages.');
       },
       { pinned, limit: pinLimit },
     );
   }, [api, ch.id, pinned, pinLimit, historyAttempt]);
-  const prefetched = useRef(false);
-  useEffect(() => {
-    if (pinned || prefetched.current || recent.length < 50) return;
-    let live = true;
-    const first = recent[0];
-    api
-      .command('channel.older', { channel: ch.id, id: first.id, at: first.at })
-      .then((rows) => {
-        if (live) {
-          prefetched.current = true;
-          setOlder(rows);
-          setEnd(rows.length < 50);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [ch.id, pinned, recent[0]?.id]);
   const olderIds = older.map((m) => m.id).join(',');
   useEffect(() => {
     if (!olderIds || !liveHistory) return;
@@ -471,12 +470,13 @@ function Feed({
     const row = confirmed.get(id);
     if (row) reactionQueue.toggle(row, emoji, tell);
   }
-  const all = [...confirmed.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  const all = [...confirmed.values()];
   const deliveries = new Map();
   if (!pinned) for (const item of outgoing) {
     deliveries.set(item.message.id, item);
     if (!confirmed.has(item.message.id)) all.push(item.message);
   }
+  all.sort((a,b) => a.at - b.at || a.id.localeCompare(b.id));
   useLayoutEffect(() => {
     if (follow.current && stream.current) stream.current.scrollTop = 0;
   }, [all.at(-1)?.id]);
@@ -509,9 +509,10 @@ function Feed({
     job.setError('');
     follow.current = true;
     onlyPins(false);
+    if (files.length > 100) { job.setError('Send up to 100 attachments per message.'); return; }
     outbox.send({ ...content, reply: reply?.id || '',
-      mentions: [...new Set(tags.map(t => t.id))] }, files[0]);
-    for (const extra of files.slice(1)) outbox.send({ body: '', reply: reply?.id || '' }, extra);
+      mentionAll:/(?:^|\s)@all(?=$|[\s.,!?])/iu.test(content.body),
+      mentions: [...new Set(tags.filter(t => t.id !== '@all').map(t => t.id))] }, files);
     typingWriter.current?.clear();
     text(''); setTags([]); setFormats([]); setActiveStyles([]);
     setCaret(-1); to(null); setFiles([]);
@@ -519,8 +520,183 @@ function Feed({
   }
   const rosterMembers = members.filter(person => channelAllows(ch, person));
   const peer = ch.kind === 'direct' && rosterMembers.find(person => person.id !== me.id);
+  const forwardPeers = members.filter(m => m.active && m.id !== me.id && m.id !== peer?.id);
+  const messageRows = React.useMemo(() => all
+          .filter((m) => !pinned || m.pinned)
+          .map((row, i, shown) => {
+            const pending = optimisticReactions.get(row.id);
+            const m = pending ? { ...row, reactions: displayedReactions(row.reactions, pending, me.id) } : row;
+            const delivery = deliveries.get(m.id);
+            const person = members.find((x) => x.id === m.by);
+            const previous = shown[i - 1];
+            const grouped = !pinned && previous?.by === m.by && m.at - previous.at < 5 * 60000 &&
+              new Date(m.at).toDateString() === new Date(previous.at).toDateString() && !m.pinned && !m.editedAt;
+            return (
+              <React.Fragment key={m.id}>
+                {(!i ||
+                  new Date(shown[i - 1].at).toDateString() !==
+                    new Date(m.at).toDateString()) && (
+                  <div className="chat-day">
+                    {new Date(m.at).toLocaleDateString(undefined, {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
+                  </div>
+                )}
+                <article
+                  ref={inboxMessage?.id === m.id ? openedElement : null}
+                  className={
+                    'post chat-message ' + (grouped ? 'grouped ' : '') + (m.by === me?.id ? 'own ' : '') + (inboxMessage?.id === m.id ? 'inbox-message' : '')
+                  }
+                  key={m.id}
+                >
+                  {grouped ? <span className="sr-only">{person?.name || 'Member'} · {new Date(m.at).toLocaleTimeString()}</span> : <div className="row">
+                    <button className="person-link row" disabled={!person} onClick={() => onProfile(person)}>
+                      <PersonIcon person={person} state={presence[m.by]} />
+                      <strong>{person?.name || 'Member'}</strong>
+                    </button>
+                    <small>
+                      {new Date(m.at).toLocaleTimeString([], {
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      })}
+                    </small>
+                    {m.editedAt && !m.deleted && <small>Edited</small>}
+                    {m.pinned && <Pin size={13} />}
+                  </div>}
+                  {m.deleted ? (
+                    <p className="deleted-post">Message deleted</p>
+                  ) : (
+                    <>
+                      <MessageLine actions={!delivery && <div className="post-actions" role="toolbar" aria-label="Message actions">
+                        {can('post') && <IconButton icon={Reply} label="Reply" onClick={() => { to(m); composer.current?.focus(); }}/>}
+                        {can('react') && <>
+                          {quick.map(emoji => <button className="quick-emoji" key={emoji} aria-label={'React ' + emoji}
+                            aria-pressed={!!m.reactions?.[emoji]?.[me.id]} onClick={() => react(m.id, emoji)}>{emoji}</button>)}
+                          <IconButton icon={SmilePlus} label="More reactions" onClick={() => setPicker({ message: m.id })}/>
+                        </>}
+                        <IconButton icon={Ellipsis} label="More message actions" onClick={event => {
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          quickMenu({preventDefault: () => {}, clientX: rect.left, clientY: rect.bottom}, [
+                            {label: 'Forward message', run: () => { chooseDestination(''); setForwarding({id:m.id,key:newId('msg')}); }},
+                            {label: 'Message attachments', run: () => showMedia(media === m.id ? '' : m.id)},
+                            m.by === me.id && {label: 'Edit message', run: () => setEditing({
+                              id: m.id, body: m.body || '', formats: m.formats || [], rev: m.editRev || 0 })},
+                            can('pin') && {label: m.pinned ? 'Unpin' : 'Pin', run: () => command('pin', { id: m.id, value: !m.pinned })},
+                            (m.by === me.id || isAdmin(me)) && {label: 'Delete message for everyone', run: () => confirmDelete(m.id)},
+                          ]);
+                        }}/>
+                      </div>}>
+                      {m.reply && (
+                        <button
+                          className="quoted"
+                          onClick={() =>
+                            command('message', { id: m.reply }).then(
+                              (x) =>
+                                x &&
+                                tell(
+                                  x.deleted
+                                    ? 'Message deleted'
+                                    : x.body || 'Attachment',
+                                ),
+                            )
+                          }
+                        >
+                          ↳{' '}
+                          {all.find((x) => x.id === m.reply)?.body ||
+                            'View replied-to message'}
+                        </button>
+                      )}
+                      {m.forwarded && <small>Forwarded</small>}
+                      {m.body && <FormattedBody message={m} members={members} />}
+                      {m.poll && (
+                        <PollResult
+                          poll={m.poll}
+                          me={me}
+                          enabled={!delivery && can('react')}
+                          vote={(choice) =>
+                            job.run(() =>
+                              api.command('channel.vote', {
+                                channel: ch.id,
+                                id: m.id,
+                                choice,
+                              }),
+                            )
+                          }
+                        />
+                      )}
+                      {delivery?.files.map((file,i) => <div key={i} className="outgoing-file"><LocalFilePreview file={file}/>
+                        <small><Paperclip size={14}/> {file.name}</small></div>)}
+                      {m.hasMedia && !delivery?.files.length && media !== m.id && (
+                        <MessageMedia api={api} channel={ch.id} message={m} />
+                      )}
+                      {(!m.mentionAll && m.mentions || [])
+                        .filter(
+                          (k) =>
+                            !m.body?.includes(
+                              '@' + members.find((p) => p.id === k)?.name,
+                            ),
+                        )
+                        .map((k) => (
+                          <span className="chip type-design" key={k}>
+                            @{members.find((p) => p.id === k)?.name}
+                          </span>
+                        ))}
+                      {(m.links || []).map((u) => (
+                        <button
+                          className="text-btn"
+                          key={u}
+                          onClick={() => openLink(u)}
+                        >
+                          {u}
+                        </button>
+                      ))}
+                      </MessageLine>
+                      {delivery && delivery.phase !== 'sent' && <div className="message-delivery">
+                        <span role="status">{({sending:'sending...', uploading:'Uploading ' + delivery.progress + '%',
+                          failed:'Not sent', uploadFailed:'Attachment upload failed'})[delivery.phase]}</span>
+                        {(delivery.phase === 'failed' || delivery.phase === 'uploadFailed') && <>
+                          {delivery.error && <small>{delivery.error}</small>}
+                          <button onClick={() => outbox.retry(m.id)}>Retry</button>
+                          {delivery.phase === 'failed' && <button onClick={() => outbox.dismiss(m.id)}>Dismiss</button>}
+                        </>}
+                      </div>}
+                      {Object.entries(m.reactions || {}).some(([,users]) => Object.keys(users).length > 0) && (
+                        <div className="reaction-counts" aria-label="Message reactions">
+                          {Object.entries(m.reactions).filter(([,users]) => Object.keys(users).length > 0)
+                            .map(([emoji,users]) => <button key={emoji} disabled={!can('react')}
+                              title={Object.keys(users).map(id => members.find(person => person.id === id)?.name || 'Member').join(', ')}
+                              aria-pressed={!!users[me.id]} aria-label={emoji + ', ' + Object.keys(users).length + ' reactions'}
+                              onClick={() => react(m.id, emoji)}>{emoji} {Object.keys(users).length}</button>)}
+                        </div>)}
+                      {media === m.id && (
+                        <Attachments
+                          api={api}
+                          scope={{
+                            kind: 'channel',
+                            container: ch.id,
+                            item: m.id,
+                          }}
+                          canAdd={m.by === me?.id && can('post')}
+                        />
+                      )}
+                    </>
+                  )}
+                </article>
+              </React.Fragment>
+            );
+          }),
+    [recent, older, openedPost, outgoing, optimisticReactions, pinned, historyState, inboxMessage, quick, media,
+      api, ch, me, members, presence, tell, onProfile, job.busy]);
   return (
-    <div className="feed">
+    <div className={'feed' + (dragging ? ' file-drop-active' : '')}
+      onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = can('post') ? 'copy' : 'none'; setDragging(can('post')); } }}
+      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false); }}
+      onDrop={e => { if (!e.dataTransfer.types.includes('Files')) return; e.preventDefault(); setDragging(false);
+        if (can('post')) { const dropped = Array.from(e.dataTransfer.files); setFiles(old => [...old,...dropped]); composer.current?.focus(); } }}>
+      {dragging && <div className="file-drop-hint">Drop files to attach</div>}
       <div className="section-line">
         <h2>
           {ch.kind === 'direct' ? (
@@ -602,171 +778,7 @@ function Feed({
         }}
       >
         <div className="feed-history">
-        {all
-          .filter((m) => !pinned || m.pinned)
-          .map((row, i, shown) => {
-            const pending = optimisticReactions.get(row.id);
-            const m = pending ? { ...row, reactions: displayedReactions(row.reactions, pending, me.id) } : row;
-            const delivery = deliveries.get(m.id);
-            const person = members.find((x) => x.id === m.by);
-            const previous = shown[i - 1];
-            const grouped = !pinned && previous?.by === m.by && m.at - previous.at < 5 * 60000 &&
-              new Date(m.at).toDateString() === new Date(previous.at).toDateString() && !m.pinned && !m.editedAt;
-            return (
-              <React.Fragment key={m.id}>
-                {(!i ||
-                  new Date(shown[i - 1].at).toDateString() !==
-                    new Date(m.at).toDateString()) && (
-                  <div className="chat-day">
-                    {new Date(m.at).toLocaleDateString(undefined, {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })}
-                  </div>
-                )}
-                <article
-                  ref={inboxMessage?.id === m.id ? openedElement : null}
-                  className={
-                    'post chat-message ' + (grouped ? 'grouped ' : '') + (m.by === me?.id ? 'own ' : '') + (inboxMessage?.id === m.id ? 'inbox-message' : '')
-                  }
-                  key={m.id}
-                >
-                  {grouped ? <span className="sr-only">{person?.name || 'Member'} · {new Date(m.at).toLocaleTimeString()}</span> : <div className="row">
-                    <button className="person-link row" disabled={!person} onClick={() => onProfile(person)}>
-                      <PersonIcon person={person} state={presence[m.by]} />
-                      <strong>{person?.name || 'Member'}</strong>
-                    </button>
-                    <small>
-                      {new Date(m.at).toLocaleTimeString([], {
-                        hour: 'numeric',
-                        minute: '2-digit',
-                      })}
-                    </small>
-                    {m.editedAt && !m.deleted && <small>Edited</small>}
-                    {m.pinned && <Pin size={13} />}
-                  </div>}
-                  {m.deleted ? (
-                    <p className="deleted-post">Message deleted</p>
-                  ) : (
-                    <>
-                      <MessageLine actions={!delivery && <div className="post-actions" role="toolbar" aria-label="Message actions">
-                        {can('post') && <IconButton icon={Reply} label="Reply" onClick={() => { to(m); composer.current?.focus(); }}/>}
-                        {can('react') && <>
-                          {quick.map(emoji => <button className="quick-emoji" key={emoji} aria-label={'React ' + emoji}
-                            aria-pressed={!!m.reactions?.[emoji]?.[me.id]} onClick={() => react(m.id, emoji)}>{emoji}</button>)}
-                          <IconButton icon={SmilePlus} label="More reactions" onClick={() => setPicker({ message: m.id })}/>
-                        </>}
-                        <IconButton icon={Ellipsis} label="More message actions" onClick={event => {
-                          const rect = event.currentTarget.getBoundingClientRect();
-                          quickMenu({preventDefault: () => {}, clientX: rect.left, clientY: rect.bottom}, [
-                            {label: 'Message attachments', run: () => showMedia(media === m.id ? '' : m.id)},
-                            m.by === me.id && {label: 'Edit message', run: () => setEditing({
-                              id: m.id, body: m.body || '', formats: m.formats || [], rev: m.editRev || 0 })},
-                            can('pin') && {label: m.pinned ? 'Unpin' : 'Pin', run: () => command('pin', { id: m.id, value: !m.pinned })},
-                            (m.by === me.id || isAdmin(me)) && {label: 'Delete message for everyone', run: () => confirmDelete(m.id)},
-                          ]);
-                        }}/>
-                      </div>}>
-                      {m.reply && (
-                        <button
-                          className="quoted"
-                          onClick={() =>
-                            command('message', { id: m.reply }).then(
-                              (x) =>
-                                x &&
-                                tell(
-                                  x.deleted
-                                    ? 'Message deleted'
-                                    : x.body || 'Attachment',
-                                ),
-                            )
-                          }
-                        >
-                          ↳{' '}
-                          {all.find((x) => x.id === m.reply)?.body ||
-                            'View replied-to message'}
-                        </button>
-                      )}
-                      {m.body && <FormattedBody message={m} members={members} />}
-                      {m.poll && (
-                        <PollResult
-                          poll={m.poll}
-                          me={me}
-                          enabled={!delivery && can('react')}
-                          vote={(choice) =>
-                            job.run(() =>
-                              api.command('channel.vote', {
-                                channel: ch.id,
-                                id: m.id,
-                                choice,
-                              }),
-                            )
-                          }
-                        />
-                      )}
-                      {delivery?.file && <div className="outgoing-file"><LocalFilePreview file={delivery.file}/>
-                        <small><Paperclip size={14}/> {delivery.file.name}</small></div>}
-                      {m.hasMedia && !delivery?.file && media !== m.id && (
-                        <MessageMedia api={api} channel={ch.id} message={m} />
-                      )}
-                      {(m.mentions || [])
-                        .filter(
-                          (k) =>
-                            !m.body?.includes(
-                              '@' + members.find((p) => p.id === k)?.name,
-                            ),
-                        )
-                        .map((k) => (
-                          <span className="chip type-design" key={k}>
-                            @{members.find((p) => p.id === k)?.name}
-                          </span>
-                        ))}
-                      {(m.links || []).map((u) => (
-                        <button
-                          className="text-btn"
-                          key={u}
-                          onClick={() => openLink(u)}
-                        >
-                          {u}
-                        </button>
-                      ))}
-                      </MessageLine>
-                      {delivery && delivery.phase !== 'sent' && <div className="message-delivery">
-                        <span role="status">{({sending:'sending...', uploading:'Uploading ' + delivery.progress + '%',
-                          failed:'Not sent', uploadFailed:'Attachment upload failed'})[delivery.phase]}</span>
-                        {(delivery.phase === 'failed' || delivery.phase === 'uploadFailed') && <>
-                          {delivery.error && <small>{delivery.error}</small>}
-                          <button onClick={() => outbox.retry(m.id)}>Retry</button>
-                          {delivery.phase === 'failed' && <button onClick={() => outbox.dismiss(m.id)}>Dismiss</button>}
-                        </>}
-                      </div>}
-                      {Object.entries(m.reactions || {}).some(([,users]) => Object.keys(users).length > 0) && (
-                        <div className="reaction-counts" aria-label="Message reactions">
-                          {Object.entries(m.reactions).filter(([,users]) => Object.keys(users).length > 0)
-                            .map(([emoji,users]) => <button key={emoji} disabled={!can('react')}
-                              title={Object.keys(users).map(id => members.find(person => person.id === id)?.name || 'Member').join(', ')}
-                              aria-pressed={!!users[me.id]} aria-label={emoji + ', ' + Object.keys(users).length + ' reactions'}
-                              onClick={() => react(m.id, emoji)}>{emoji} {Object.keys(users).length}</button>)}
-                        </div>)}
-                      {media === m.id && (
-                        <Attachments
-                          api={api}
-                          scope={{
-                            kind: 'channel',
-                            container: ch.id,
-                            item: m.id,
-                          }}
-                          canAdd={m.by === me?.id && can('post')}
-                        />
-                      )}
-                    </>
-                  )}
-                </article>
-              </React.Fragment>
-            );
-          })}
+        {messageRows}
         {!all.some((m) => !pinned || m.pinned) && (
           historyState === 'ready' ? <Empty>{pinned ? 'No pinned posts.' : 'No messages yet.'}</Empty>
           : historyState === 'loading' ? <Empty>Loading messages…</Empty>
@@ -774,6 +786,12 @@ function Feed({
         )}
         </div>
       </div>
+          <small role="status" className="typing-indicator">
+            {typingNames.length
+              ? typingNames.join(', ') +
+                (typingNames.length === 1 ? ' is typing…' : ' are typing…')
+              : ''}
+          </small>
       {can('post') && (
         <div className="composer" onPaste={event => {
           const clip = event.clipboardData;
@@ -804,9 +822,9 @@ function Feed({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => tagPerson(m)}
                 >
-                  <PersonIcon person={m} state={presence[m.id]} />
-                  {m.name}
-                  <small>{m.email}</small>
+                  {m.id === '@all' ? <UsersRound size={18}/> : <PersonIcon person={m} state={presence[m.id]} />}
+                  {m.id === '@all' ? '@all' : m.name}
+                  <small>{m.id === '@all' ? 'Everyone in this chat' : m.email}</small>
                 </button>
               ))}
             </div>
@@ -880,12 +898,7 @@ function Feed({
             <small>Preview</small><FormattedBody message={{body, formats, mentions: tags.map(t => t.id)}} members={members}/></div>}
           {files.map((file, index) => <div className="chat-file-draft" key={index}><LocalFilePreview file={file}/>
             <span>{file.name}</span><IconButton icon={X} label="Remove attachment" onClick={() => setFiles(current => current.filter((_, i) => i !== index))}/></div>)}
-          <small role="status" className="typing-indicator">
-            {typingNames.length
-              ? typingNames.join(', ') +
-                (typingNames.length === 1 ? ' is typing…' : ' are typing…')
-              : ''}
-          </small>
+
           <div className="row wrap composer-tools">
             <IconButton icon={CaseSensitive} label="Formatting" aria-pressed={formatOpen}
               onClick={() => { showFormat(!formatOpen); if (formatOpen) setActiveStyles([]); composer.current?.focus(); }}/>
@@ -914,6 +927,21 @@ function Feed({
           </div>
         </div>
       )}
+      {forwarding && <Modal title="Forward message" subtitle={ch.name} onClose={() => { if (!job.busy) setForwarding(null); }}>
+        <div className="form-body"><Label name="Send to"><select autoFocus value={destination}
+          disabled={job.busy} onChange={e => chooseDestination(e.target.value)}>
+          <option value="">Choose a conversation</option>
+          <optgroup label="Channels">{channels.filter(c => c.id !== ch.id && c.kind !== 'direct' && channelAllows(c,me,'post'))
+            .map(c => <option key={c.id} value={'channel/'+c.id}>{c.name}</option>)}</optgroup>
+          <optgroup label="Direct messages">{forwardPeers.map(m => <option key={m.id} value={'peer/'+m.id}>{m.name}</option>)}</optgroup>
+        </select></Label><ErrorText error={job.error}/></div>
+        <footer><Btn disabled={job.busy} onClick={() => setForwarding(null)}>Cancel</Btn>
+          <Btn kind="primary" disabled={job.busy || !destination} onClick={() => job.run(async () => {
+            const [kind,target] = destination.split('/');
+            const channel = kind === 'peer' ? (await api.command('channel.direct',{target})).id : target;
+            await api.command('channel.forward',{sourceChannel:ch.id,sourceId:forwarding.id,channel,id:forwarding.key});
+            setForwarding(null); tell('Message forwarded.');
+          })}>{job.busy ? 'Forwarding…' : 'Forward'}</Btn></footer></Modal>}
       {picker && <EmojiPicker quick={quick} reaction={!!picker.message} close={() => setPicker(null)}
         onPick={emoji => picker.message ? react(picker.message, emoji) : insert(emoji,picker.start,picker.end)}
         onSave={values => { localStorage.setItem('monexus.quickReactions.' + me.id, JSON.stringify(values)); setQuick(values); }}/>}
@@ -1166,8 +1194,9 @@ export default function Channels({
   }, [compose]);
   const [expanded, expand] = useState(true),
     [hiddenOpen, showHidden] = useState(false);
-  const [activity, setActivity] = useState([]);
-  useEffect(() => api.watchUnreadConversations((rows,confirmed) => { setActivity(rows); onActivity?.({uid:api.uid,rows,confirmed}); },
+  const [positions, setActivity] = useState([]);
+  const activity = React.useMemo(() => positions.filter(row => row.unread),[positions]);
+  useEffect(() => api.watchUnreadConversations((rows,confirmed) => { setActivity(rows); onActivity?.({uid:api.uid,rows:rows.filter(row => row.unread),confirmed}); },
     e => { setActivity([]); onActivity?.(null); tell(e); }), [api,onActivity]);
   useEffect(() => {
     onUnread?.(activity.reduce((total, item) => total + (item.count || 1), 0));
@@ -1195,8 +1224,7 @@ export default function Channels({
       .command('conversations.order')
       .then((remote) => {
         if (live) {
-          setOrder(remote);
-          localStorage.setItem(storageKey, JSON.stringify(remote));
+          setOrder(old => ({...remote,arrangedAt:old.arrangedAt}));
         }
       })
       .catch(tell)
@@ -1211,17 +1239,26 @@ export default function Channels({
     if (orderReady) localStorage.setItem(storageKey, JSON.stringify(order));
   }, [order, orderReady, storageKey]);
   const sorted = (items, group) => {
+    const positionsById = new Map();
+    for (const a of positions) {
+      const channel = list.find(c => c.id === a.channel);
+      const peer = a.peer || (channel?.kind === 'direct' && Object.keys(channel.users || {}).find(uid => uid !== me.id));
+      const target = group === 'Channels' ? a.channel : peer;
+      if (target) positionsById.set(target,Number(a.latest.split('_')[0]) || 0);
+    }
+    const arranged = order.arrangedAt?.[group] || 0;
+    const recent = id => Math.max(arranged,positionsById.get(id) || 0);
     const ids = order[group] || [];
     const rank = (id) =>
       ids.includes(id) ? ids.indexOf(id) : Number.MAX_SAFE_INTEGER;
-    return [...items].sort((a, b) => rank(a.id) - rank(b.id));
+    return [...items].sort((a, b) => recent(b.id) - recent(a.id) || rank(a.id) - rank(b.id));
   };
   function shift(items, group, index, offset) {
     const ids = items.map((x) => x.id),
       target = index + offset;
     if (target < 0 || target >= ids.length) return;
     ids.splice(target, 0, ids.splice(index, 1)[0]);
-    const next = { ...order, [group]: ids };
+    const next = { ...order, [group]: ids, arrangedAt:{...order.arrangedAt,[group]:Date.now()} };
     localStorage.setItem(storageKey, JSON.stringify(next));
     setOrder(next);
     writes.current = writes.current
@@ -1403,7 +1440,7 @@ export default function Channels({
               <Feed
                 key={ch.id}
                 inboxMessage={inboxMessage?.channel === ch.id ? inboxMessage : null}
-                {...{ api, ch, me, members, tell, presence, meeting, onProfile, popOut }}
+                channels={list} refreshChannels={() => refresh(n => n + 1)} {...{ api, ch, me, members, tell, presence, meeting, onProfile, popOut }}
                 initialDraft={drafts.current[peerId || ch.id] || ''}
                 saveDraft={value => { drafts.current[peerId || ch.id] = value; }}
                 configure={isAdmin(me) && !peerId ? () => setEdit(ch) : null}

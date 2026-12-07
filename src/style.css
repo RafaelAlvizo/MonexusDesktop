@@ -152,7 +152,8 @@ textarea:disabled {
 .shell {
   height: 100dvh;
   display: grid;
-  grid-template-columns: 214px minmax(0, 1fr);
+  --sidebar-default: 224px;
+    grid-template-columns: var(--sidebar-width, var(--sidebar-default)) minmax(0, 1fr);
   overflow: hidden;
 }
 .sidebar {
@@ -1258,7 +1259,8 @@ details > .form-grid {
 }
 @media (min-width: 1550px) {
   .shell {
-    grid-template-columns: 232px minmax(0, 1fr);
+    --sidebar-default: 242px;
+    grid-template-columns: var(--sidebar-width, var(--sidebar-default)) minmax(0, 1fr);
   }
   .kanban {
     gap: 15px;
@@ -1273,7 +1275,8 @@ details > .form-grid {
 }
 @media (max-width: 1100px) {
   .shell {
-    grid-template-columns: 180px minmax(0, 1fr);
+    --sidebar-default: 190px;
+    grid-template-columns: var(--sidebar-width, var(--sidebar-default)) minmax(0, 1fr);
   }
   .board-heading,
   .topbar,
@@ -2089,3 +2092,16 @@ input::placeholder,textarea::placeholder {color:var(--dim);opacity:1;}
 .note-resize-handle {position:absolute;transform:translate(-100%,-100%);display:grid;place-items:center;width:22px;height:22px;padding:0;border:1px solid white;border-radius:4px;background:var(--accent);color:white;touch-action:none;cursor:nwse-resize;}
 
 .pdf-unlock {max-width:360px;margin:24px auto;}.pdf-unlock label {display:grid;gap:6px;}
+
+.sidebar-sizer {position:absolute;z-index:7;top:0;bottom:0;left:calc(var(--sidebar-width,var(--sidebar-default)) - 4px);width:8px;cursor:col-resize;touch-action:none}
+.sidebar-sizer:is(:hover,:focus-visible,:active) {background:var(--accent,#428769);opacity:.65}
+@media(max-width:760px){.sidebar-sizer{display:none}}
+.sidebar .conversation-row .nav-item{font-size:14px;min-height:36px}
+.sidebar .conversation-list h4{font-size:12px}
+.sidebar .conversation-list .avatar.small{width:26px;height:26px}
+.feed.file-drop-active{position:relative;outline:2px dashed var(--accent,#428769);outline-offset:-3px}
+.file-drop-hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:5;padding:8px 14px;border-radius:8px;background:var(--surface);color:var(--text);pointer-events:none}
+.chat-media-loading{display:inline-flex;gap:8px;align-items:center;justify-content:center;flex-direction:column;width:90px;height:90px;border-radius:10px;background:var(--surface);border:1px solid var(--line);color:var(--muted)}
+.chat-media-loading>span{width:20px;height:20px;border:2px solid currentColor;border-radius:4px;animation:chat-media-turn 1.4s ease-in-out infinite}
+@keyframes chat-media-turn{50%{transform:rotate(90deg) scale(.76);opacity:.45}to{transform:rotate(180deg)}}
+@media(prefers-reduced-motion:reduce){.chat-media-loading>span{animation:none}}

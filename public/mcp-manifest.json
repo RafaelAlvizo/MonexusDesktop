@@ -1,6 +1,6 @@
 {
   "name": "Monexus Workspace",
-  "version": "1.5.10",
+  "version": "1.6.0",
   "transport": "streamable-http",
   "endpoint": "https://us-central1-monexus-main-db.cloudfunctions.net/assistantMcp",
   "authentication": "Bearer personal access token",
@@ -58,6 +58,7 @@
     "channel.older": "chat.read",
     "channel.read": "chat.write",
     "channel.post": "chat.write",
+    "channel.forward": "chat.write",
     "channel.edit": "chat.write",
     "channel.delete": "chat.write",
     "channel.react": "chat.write",
@@ -364,6 +365,7 @@
               "channel.older",
               "channel.read",
               "channel.post",
+              "channel.forward",
               "channel.edit",
               "channel.delete",
               "channel.react",
@@ -1247,7 +1249,7 @@
     },
     {
       "name": "send_message",
-      "description": "Send as the token owner with sent_by_assistant=true. Supply exactly one of channel or recipient and reuse id for a retry.",
+      "description": "Send as the token owner. Supply exactly one of channel or recipient. Set mentionAll to mention conversation members and reuse id on retry.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1283,7 +1285,51 @@
             "maxItems": 30,
             "uniqueItems": true
           },
+          "mentionAll": {
+            "type": "boolean"
+          },
           "reply": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        }
+      },
+      "scope": "chat.write"
+    },
+    {
+      "name": "forward_message",
+      "description": "Copy a message and its attachments to another writable conversation. Scoped tokens need chat.read, files.read and chat.write. Reuse id on retry.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channel",
+          "sourceChannel",
+          "sourceId",
+          "id"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "sourceChannel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "sourceId": {
             "type": "string",
             "minLength": 1,
             "maxLength": 128,

@@ -10,13 +10,15 @@ export function conversationOutbox(api, channel) {
   let snapshot = [], writes = Promise.resolve();
 
   function publish() {
-    snapshot = [...entries.values()].map(({ message, phase, error, file, progress }) =>
-      ({ message, phase, error, file, progress }));
+    snapshot = [...entries.values()].map(({ message, phase, error, attachments }) => ({
+      message, phase, error, files: attachments.map(a => a.file),
+      progress: Math.round(attachments.reduce((sum,a) => sum + a.progress,0) / (attachments.length || 1)),
+    }));
     for (const listener of listeners) listener();
   }
   function complete(entry) {
     entry.phase = 'sent';
-    entry.file = null;
+    entry.attachments = [];
     if (entry.seen) entries.delete(entry.payload.id);
     else {
       // Retain acknowledgments across navigation until the feed catches up.
@@ -28,26 +30,31 @@ export function conversationOutbox(api, channel) {
   async function upload(entry) {
     entry.phase = 'uploading'; entry.error = '';
     publish();
-    try {
-      if (entry.bytesStored) {
-        await api.command('file.finish', { id: entry.fileId });
-      } else {
-        entry.fileId = 'f_' + crypto.randomUUID();
-        await api.upload({ kind: 'channel', container: channel, item: entry.payload.id },
-          entry.file, percent => { if (entry.progress !== percent) { entry.progress = percent; publish(); } },
-          undefined, entry.fileId, () => { entry.bytesStored = true; });
+    const pending = entry.attachments.filter(a => !a.done);
+    async function worker() {
+      while (pending.length) {
+        const a = pending.shift();
+        try {
+          if (a.stored) await api.command('file.finish', {id:a.id});
+          else {
+            a.id = 'f_' + crypto.randomUUID();
+            await api.upload({kind:'channel',container:channel,item:entry.payload.id}, a.file,
+              percent => { if (a.progress !== percent) { a.progress = percent; publish(); } },
+              undefined, a.id, () => { a.stored = true; });
+          }
+          a.done = true;
+        } catch (error) { entry.error = a.file.name + ' · ' + error.message; }
       }
-      complete(entry);
-    } catch (error) {
-      entry.phase = 'uploadFailed'; entry.error = error.message;
-      publish();
     }
+    await Promise.all(Array.from({length:Math.min(3,pending.length)},worker));
+    if (entry.attachments.every(a => a.done)) complete(entry);
+    else { entry.phase = 'uploadFailed'; publish(); }
   }
   function accept(entry) {
     entry.unlock?.();
     if (entry.accepted) return;
     entry.accepted = true;
-    if (entry.file) upload(entry);
+    if (entry.attachments.length) upload(entry);
     else complete(entry);
   }
   function post(entry) {
@@ -69,11 +76,13 @@ export function conversationOutbox(api, channel) {
   const outbox = {
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     snapshot: () => snapshot,
-    send(fields, file) {
-      const payload = { ...fields, id: newId('msg'), channel, hasMedia: !!file };
-      const message = { ...payload, by: api.uid, at: Date.now(),
+    send(fields, files = []) {
+      const attachments = (Array.isArray(files) ? files : [files]).map(file => ({file,progress:0}));
+      const payload = { ...fields, id: newId('msg'), channel, hasMedia: !!attachments.length,
+        ...(attachments.length && {attachmentCount:attachments.length}) };
+      const message = { ...payload, by: api.uid, at: api.serverNow?.() ?? Date.now(),
         ...(fields.options ? { poll: { options: fields.options } } : {}) };
-      const entry = { payload, message, file, progress: 0, accepted: false, seen: false };
+      const entry = { payload, message, attachments, accepted: false, seen: false };
       entries.set(payload.id, entry); post(entry);
     },
     observe(rows) {
@@ -82,10 +91,20 @@ export function conversationOutbox(api, channel) {
         const entry = entries.get(row.id);
         if (!entry || row.by !== api.uid) continue;
         entry.seen = true;
-        if (row.deleted || (entry.fileId && row.mediaVersion === entry.fileId)) {
+        entry.message = row;
+        for (const a of entry.attachments)
+          if (a.id && (row.mediaFiles?.[a.id] || row.mediaVersion === a.id)) a.done = true;
+        if (row.deleted || (entry.attachments.length && entry.attachments.every(a => a.done))) {
           entry.accepted = true; entry.unlock?.(); entries.delete(row.id); publish();
         } else if (entry.phase === 'sent') { entries.delete(row.id); publish(); }
         else accept(entry);
+      }
+      if (rows.length >= 50) {
+        for (const [id,entry] of entries) {
+          if (entry.phase === 'sent' && entry.message.at < rows[0].at) {
+            entries.delete(id); publish();
+          }
+        }
       }
     },
     retry(id) {

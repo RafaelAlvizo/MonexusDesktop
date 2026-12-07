@@ -150,10 +150,21 @@ async function getWorkspace(user) {
       },
     );
   }
-  let releasePresence = async () => {};
+  let releasePresence = async () => {}, serverOffset = 0;
+  const messageEvents = new EventTarget(), noticePosts = new Map();
+  const comparePosts = (a,b) => a.at - b.at || a.id.localeCompare(b.id);
+  function receiveNotice(channel, post) {
+    const rows = noticePosts.get(channel) || [];
+    noticePosts.delete(channel);
+    noticePosts.set(channel,[...rows.filter(m => m.id !== post.id),post].sort(comparePosts).slice(-50));
+    if (noticePosts.size > 20) noticePosts.delete(noticePosts.keys().next().value);
+    messageEvents.dispatchEvent(new Event(channel));
+  }
   r.goOnline(rt);
   return {
     uid,
+    receiveChatNotice: receiveNotice,
+    serverNow: () => Date.now() + serverOffset,
     command,
     async meetingExit(id, session) {
       const token = await user.getIdToken();
@@ -421,9 +432,10 @@ async function getWorkspace(user) {
       return f.onSnapshot(f.doc(db,'config','eodClock'), update, fail);
     },
     watchClock(cb) {
-      return r.onValue(r.ref(rt, '.info/serverTimeOffset'), (snap) =>
-        cb(snap.val() || 0),
-      );
+      return r.onValue(r.ref(rt, '.info/serverTimeOffset'), snap => {
+        serverOffset = snap.val() || 0;
+        cb(serverOffset);
+      });
     },
     watchBoard(board, count, cb, fail, stages, placedCounts = {}) {
       const base = f.collection(db, 'boards', board, 'tickets');
@@ -482,8 +494,9 @@ async function getWorkspace(user) {
         f.orderBy('at', 'desc'), f.limit(40)), snap => cb(snap.docs.map(d => d.data()).filter(inboxSection)), fail);
     },
     watchUnreadConversations(cb, fail) {
-      return f.onSnapshot(f.query(f.collection(db, 'members', uid, 'conversationActivity'),
-        f.where('unread', '==', true)), {includeMetadataChanges:true}, snap => cb(snap.docs.map(d => ({ channel: d.id, peer: d.data().peer,
+      return f.onSnapshot(f.collection(db, 'members', uid, 'conversationActivity'),
+        {includeMetadataChanges:true}, snap => cb(snap.docs.map(d => ({ channel: d.id, peer: d.data().peer,
+          unread:d.data().unread === true, latest:[d.data().lastActivity,d.data().latest,d.data().readThrough].filter(Boolean).sort().at(-1) || '',
           firstUnread:d.data().unreadPositions?.[0] || d.data().latest, readThrough:d.data().readThrough || '',
           confirmed:!snap.metadata.fromCache,
           count: d.data().unreadPositions?.length || 1 })), !snap.metadata.fromCache), fail);
@@ -498,7 +511,17 @@ async function getWorkspace(user) {
               r.limitToLast(limit),
             )
           : r.query(base, r.orderByChild('at'), r.limitToLast(50));
-      return subscribeWithFallback({
+      let current = [], ready = false;
+      const renderNotice = () => {
+        const rows = new Map([...(noticePosts.get(key) || []),...current].map(m => [m.id,m]));
+        if (rows.size) cb([...rows.values()].sort(comparePosts).slice(-50),ready);
+      };
+      if (!pinned) {
+        messageEvents.addEventListener(key, renderNotice);
+        renderNotice();
+      }
+      const stop = subscribeWithFallback({
+        interval:1500,
         watchConnection: notify => r.onValue(r.ref(rt, '.info/connected'), snap => notify(snap.val() === true)),
         watchRows: (notify, reject) => r.onValue(q, snap => {
           const rows = [];
@@ -506,7 +529,12 @@ async function getWorkspace(user) {
           notify(rows);
         }, reject),
         read: async () => {
-          if (!pinned) return command('channel.history', { channel: key });
+          if (!pinned) {
+            const before = noticePosts.get(key);
+            const rows = await command('channel.history', {channel:key});
+            if (before === noticePosts.get(key)) noticePosts.delete(key);
+            return rows;
+          }
           const rows = [];
           let before;
           while (rows.length < limit) {
@@ -518,9 +546,21 @@ async function getWorkspace(user) {
           }
           return rows;
         },
-        update: (rows, live) => cb(rows.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), live),
-        fail,
+        update: (rows, live) => {
+          current = rows.sort(comparePosts);
+          ready = live;
+          if (!pinned && !live) {
+            const pending = (noticePosts.get(key) || []).filter(m =>
+              !rows.some(row => row.id === m.id) && m.at > (rows.at(-1)?.at || 0));
+            if (pending.length) { noticePosts.set(key,pending); renderNotice(); return; }
+            noticePosts.delete(key);
+          }
+          if (!pinned && live) noticePosts.delete(key);
+          cb(current,live);
+        },
+        fail: error => { noticePosts.delete(key); current = []; fail(error); },
       });
+      return () => { stop(); messageEvents.removeEventListener(key,renderNotice); };
     },
     watchMessage(channel, key, cb, fail) {
       return r.onValue(
@@ -550,10 +590,8 @@ async function getWorkspace(user) {
         update() {
           if (Date.now() - last > 1800) {
             last = Date.now();
-            disconnect
-              .remove()
-              .then(() => r.set(ref, r.serverTimestamp()))
-              .catch(() => {});
+            disconnect.remove().catch(() => {});
+            r.set(ref, r.serverTimestamp()).catch(() => {});
           }
           clearTimeout(timer);
           timer = setTimeout(clear, 3500);

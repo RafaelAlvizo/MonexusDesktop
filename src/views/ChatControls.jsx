@@ -80,8 +80,9 @@ export function FormatBar({ apply, pressed }) {
 export function FormattedBody({ message, members }) {
   const { body } = message, marks = (message.formats || []).filter(m => validFormat(m, body.length));
   const links = Array.from(body.matchAll(/https?:\/\/[^\s<>]+/g), m => ({ start: m.index, end: m.index+m[0].length, href: m[0] }));
-  const mentions = [];
-  for (const id of message.mentions || []) {
+  const mentions = message.mentionAll ? Array.from(body.matchAll(/(?:^|\s)(@all)(?=$|[\s.,!?])/giu),
+    m => ({start:m.index + m[0].length - 4,end:m.index + m[0].length})) : [];
+  for (const id of (message.mentionAll ? [] : message.mentions || [])) {
     const name = members.find(m => m.id === id)?.name;
     if (!name) continue;
     const label = '@' + name;

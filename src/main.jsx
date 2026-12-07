@@ -1,5 +1,6 @@
-import React, { Activity, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import React, { Activity, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import {
   Layers3, LayoutDashboard, Presentation, Puzzle, SquarePen,
   PanelsTopLeft,
@@ -171,6 +172,30 @@ function SignIn({ onClose, connect }) {
       </form>
     </Modal>
   );
+}
+function SidebarSizer() {
+  const handle = useRef(null);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem('monexus.sidebarWidth')) || 0);
+  const start = useRef(null);
+  function resize(value) { setWidth(Math.max(180, Math.min(420, Math.round(value)))); }
+  useLayoutEffect(() => {
+    const style = handle.current.parentElement.style;
+    if (width) style.setProperty('--sidebar-width',width + 'px');
+    return () => style.removeProperty('--sidebar-width');
+  },[width]);
+  return <div ref={handle} role="separator" tabIndex={0} aria-label="Resize sidebar" aria-orientation="vertical"
+    aria-valuemin={180} aria-valuemax={420} aria-valuenow={width || 224} className="sidebar-sizer"
+    onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
+      start.current = {x:e.clientX,width:e.currentTarget.previousElementSibling.offsetWidth}; }}
+    onPointerMove={e => { if (start.current) resize(start.current.width + e.clientX - start.current.x); }}
+    onLostPointerCapture={() => { start.current = null; if (width) localStorage.setItem('monexus.sidebarWidth',String(width)); }}
+    onKeyDown={e => {
+      if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+      e.preventDefault();
+      const current = e.currentTarget.previousElementSibling.offsetWidth;
+      const next = Math.max(180,Math.min(420,e.key === 'Home' ? 180 : e.key === 'End' ? 420 : current + (e.key === 'ArrowRight' ? 12 : -12)));
+      resize(next); localStorage.setItem('monexus.sidebarWidth',String(next));
+    }}/>;
 }
 function App({ showRelease, showBuddy }) {
   const sharingPrivate = usePresentationPrivacy();
@@ -408,6 +433,7 @@ function App({ showRelease, showBuddy }) {
       let listening = true;
       const stop = api.watchAlerts(async (e) => {
         if(e.eodDay)window.dispatchEvent(new Event('monexus-eod-update'));
+        if (e.channel && e.post) flushSync(() => api.receiveChatNotice(e.channel,e.post));
         if (e.message && e.channel && await isViewingConversation(api.uid, e.channel)) return;
         if (!listening || presentationPrivate() || !['Online', 'Idle'].includes(presence.current)) return;
         const p = settings.current;
@@ -676,6 +702,7 @@ function App({ showRelease, showBuddy }) {
           </button>
         </div>
       </aside>}
+      {!detached && <SidebarSizer/>}
       <QuickActions />
       <main>
         <div className="topbar">

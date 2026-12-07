@@ -4,6 +4,11 @@ import { Download, FileText } from 'lucide-react';
 import { Btn, ErrorText, saveFile, useJob } from '../ui.jsx';
 import { attachmentType } from '../attachmentTypes.mjs';
 
+export function MediaPlaceholder() {
+  return <span className="chat-media-loading" role="status" aria-label="Loading attachment">
+    <span aria-hidden="true"/><small>Loading…</small></span>;
+}
+
 export default function AttachmentPreview({ api, file }) {
   const type = attachmentType(file);
   const media = ['image', 'audio', 'video'].includes(type.kind);
@@ -17,7 +22,7 @@ export default function AttachmentPreview({ api, file }) {
     if (!media) return;
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) { setVisible(true); observer.disconnect(); }
-    }, { rootMargin: '180px' });
+    }, { rootMargin: '400px' });
     observer.observe(ref.current);
     return () => observer.disconnect();
   }, [media]);
@@ -48,7 +53,7 @@ export default function AttachmentPreview({ api, file }) {
         <video controls playsInline preload="metadata" src={url} aria-label={file.name} onError={() => setError('This video format cannot be played in this browser.')}/> :
         <audio controls preload="metadata" src={url} aria-label={file.name} onError={() => setError('This audio format cannot be played in this browser.')}/>)}
       {large && !requested ? <Btn onClick={() => request(true)}>Load {type.kind} preview</Btn> :
-        !url && !error && <small role="status">Loading media…</small>}
+        !url && !error && <MediaPlaceholder/>}
       <figcaption><button type="button" onClick={()=>setOpen(true)}>{file.name}</button></figcaption>{failure}
       {error && <><Btn onClick={()=>setOpen(true)}>Open file</Btn>{download}</>}
     </figure> : <button className="attachment-document" onClick={() => setOpen(true)}>

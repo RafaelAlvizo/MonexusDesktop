@@ -601,7 +601,7 @@ export function channelAllows(ch, user, action) {
     !user?.active ||
     !ch ||
     (ch.kind === 'direct' && ch.users?.[user.id] !== true) ||
-    (!isAdmin(user) && !ch.everyone && !ch.users?.[user.id])
+    (!ch.everyone && ch.users?.[user.id] !== true)
   )
     return false;
   if (!action) return true;

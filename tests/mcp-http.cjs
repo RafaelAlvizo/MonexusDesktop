@@ -321,6 +321,32 @@ async function check() {
     bytes.toString(),
   );
   await denied(o, 'get_attachment', { id: fid });
+  const privateChannel = 'private_' + key;
+  const settings = {id:privateChannel,kind:'text',name:'Private fixture',everyone:false,
+    users:[member,outside],permissions:{post:'member',react:'member',pin:'admin'}};
+  await command(owner,'channel.save',settings);
+  assert(!(await command(owner,'channel.list')).some(c => c.id === privateChannel));
+  await denied(t,'read_messages',{channel:privateChannel});
+  for (const path of ['messages','typing']) {
+    const endpoint = 'http://127.0.0.1:9000/'+path+'/'+privateChannel+'.json?ns=demo-monexus-default-rtdb&auth=';
+    assert.equal((await fetch(endpoint+issued[owner])).status,401);
+    assert.equal((await fetch(endpoint+issued[member])).status,200);
+  }
+  await assert.rejects(command(owner,'channel.save',{...settings,rev:1,users:[owner]}));
+  const mention = await use(m,'send_message',{channel:privateChannel,body:'Hello @all',mentionAll:true});
+  const mentionPost = await command(outside,'channel.message',{channel:privateChannel,id:mention.id});
+  assert.deepEqual(mentionPost.mentions,[outside]);
+  const forward = {channel:privateChannel,sourceChannel:channel,sourceId:key,id:'copy_'+key};
+  await denied(t,'forward_message',forward);
+  await denied(o,'forward_message',forward);
+  assert.equal(await use(m,'forward_message',forward),forward.id);
+  assert.equal(await command(member,'channel.forward',forward),forward.id);
+  const copy = (await use(o,'read_messages',{channel:privateChannel})).items.find(row => row.id === forward.id);
+  assert.equal(copy.forwarded,true);
+  assert.equal(copy.attachments.length,1);
+  assert.notEqual(copy.attachments[0].id,fid);
+  assert.equal((await use(o,'get_attachment',{id:copy.attachments[0].id})).text,bytes.toString());
+  await denied(t,'get_attachment',{id:copy.attachments[0].id});
   assert.ok(
     (await use(t, 'read_messages', { channel })).items
       .find((x) => x.id === key)
