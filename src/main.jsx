@@ -3,7 +3,7 @@ import React, { Activity, lazy, Suspense, useEffect, useLayoutEffect, useRef, us
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import {
-  Mail, Layers3, LayoutDashboard, Presentation, Puzzle, SquarePen,
+  Layers3, LayoutDashboard, Presentation, Puzzle, SquarePen,
   PanelsTopLeft,
   MessagesSquare,
   Inbox,
@@ -59,7 +59,6 @@ const Admin = lazy(() => import('./views/Admin.jsx')),
   Plugins = lazy(() => import('./views/Plugins.jsx')),
   BuddyDetails = lazy(() => import('./views/Plugins.jsx').then(module => ({ default: module.BuddyDetails }))),
   Channels = lazy(() => import('./views/Channels.jsx')),
-  Gmail = lazy(()=>import('./views/Gmail.jsx')),
   FigmaResource = lazy(() => import('./views/Figma.jsx')),
   Meetings = lazy(() => import('./views/Meetings.jsx')),
   Eod = lazy(() => import('./views/Eod.jsx')),
@@ -81,12 +80,11 @@ const nav = [
   ['vault', 'Sensitive data', KeyRound],
   ['links', 'Apps & links', Link2],
   ['figma', 'Figma', FigmaIcon],
-  ['gmail','Gmail',Mail],
   ['canvas', 'Whiteboards', Presentation],
   ['eod', 'EOD', CalendarCheck],
   ['plugins', 'Plugin library', Puzzle],
 ];
-const rememberedViews = new Set(['boards','directory','settings','admin','inbox','plugins','figma','gmail','canvas','notes','vault','docs','drive','links']);
+const rememberedViews = new Set(['boards','directory','settings','admin','inbox','plugins','figma','canvas','notes','vault','docs','drive','links']);
 const windowViews = new Set(['notes', 'meetings', 'docs', 'drive', 'vault', 'channels']);
 const windowParams = new URLSearchParams(location.search);
 const detached = windowViews.has(windowParams.get('window')) && windowParams.get('window');
@@ -791,8 +789,6 @@ function App({ showRelease, showBuddy }) {
             <InboxPage {...shared} open={openNotice} showRelease={showRelease} />
           ) : place === 'plugins' ? (
             <Plugins showDetails={showBuddy}/>
-          ) : place === 'gmail' ? (
-            <Gmail me={me}/>
           ) : place === 'figma' ? (
             <FigmaResource {...shared} />
           ) : place === 'canvas' ? (

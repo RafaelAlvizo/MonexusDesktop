@@ -269,6 +269,11 @@ internal class WorkspaceWindow : Form {
             }
         }
         bool isReceiver = IsReceiver;
+        if (!isReceiver) {
+            // Remove the encrypted app passwords saved by the retired Gmail resource.
+            try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(@"Software\Monexus\Gmail", false); }
+            catch (System.Security.SecurityException) {} catch (UnauthorizedAccessException) {} catch (IOException) {} catch (InvalidOperationException) {}
+        }
         if (isReceiver) {
             foreach (string arg in args) if (arg.StartsWith("/after:")) {
                 int pid;
@@ -634,18 +639,6 @@ internal class WorkspaceWindow : Form {
                 try {
                     var msg=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
                     string command=Convert.ToString(msg["command"]);
-                    if(command=="gmail_inbox" && !receiver){
-                        string account=Convert.ToString(msg["account"]),requestId=Convert.ToString(msg["requestId"]);
-                        if(account!="" && account==notificationAccount){
-                            object result=null;string failure="";
-                            try {
-                                string action=Convert.ToString(msg["action"]);
-                                result=await Task.Run(()=>GmailInbox.Request(account,action,msg));
-                            } catch(Exception ex) { failure=ex.GetBaseException().Message; }
-                            if(account==notificationAccount && !IsDisposed)
-                                core.PostWebMessageAsJson(new JavaScriptSerializer { MaxJsonLength=64*1024*1024 }.Serialize(new {kind="gmail_inbox",account,requestId,result,error=failure}));
-                        }
-                    }
                     if(command=="list_displays" || command=="banner_display"){
                         if(command=="banner_display") {
                             var id=Convert.ToString(msg["display"]);
