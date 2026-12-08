@@ -640,12 +640,10 @@ internal class WorkspaceWindow : Form {
                             object result=null;string failure="";
                             try {
                                 string action=Convert.ToString(msg["action"]);
-                                result=await Task.Run(()=>GmailInbox.Request(account,action,
-                                    msg.ContainsKey("email") ? Convert.ToString(msg["email"]) : "",
-                                    msg.ContainsKey("password") ? Convert.ToString(msg["password"]) : ""));
+                                result=await Task.Run(()=>GmailInbox.Request(account,action,msg));
                             } catch(Exception ex) { failure=ex.GetBaseException().Message; }
                             if(account==notificationAccount && !IsDisposed)
-                                core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="gmail_inbox",account,requestId,result,error=failure}));
+                                core.PostWebMessageAsJson(new JavaScriptSerializer { MaxJsonLength=64*1024*1024 }.Serialize(new {kind="gmail_inbox",account,requestId,result,error=failure}));
                         }
                     }
                     if(command=="list_displays" || command=="banner_display"){

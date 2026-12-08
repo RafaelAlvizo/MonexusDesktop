@@ -103,13 +103,14 @@ async function getWorkspace(user) {
   const endpoint = local
     ? 'http://127.0.0.1:5001/' + projectId + '/us-central1/'
     : 'https://us-central1-' + projectId + '.cloudfunctions.net/';
-  async function response(name, key, signal) {
+  async function response(name, key, signal, version) {
     const part = async (offset) => {
       const res = await fetch(
         endpoint +
           name +
           '?id=' +
           encodeURIComponent(key) +
+          (version ? '&version='+encodeURIComponent(version) : '') +
           '&offset=' +
           offset,
         {
@@ -748,7 +749,8 @@ async function getWorkspace(user) {
     },
     fileBlob: async (key, signal) => (await response('fileDownload', key, signal)).blob(),
     fileResponse: (key, signal) => response('fileDownload', key, signal),
-    vaultResponse: (key) => response('vaultAccess', key),
+    vaultResponse: (key,signal) => response('vaultAccess', key,signal),
+    vaultVersion: async (key,version) => (await response('vaultAccess',key,undefined,version)).blob(),
     vaultRead: async (key) => (await response('vaultAccess', key)).blob(),
   };
 }

@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { useTicketDrag } from '../ticketDrag.mjs';
 import { workspaceLink } from '../workspaceLinks.mjs';
 import { quickMenu } from '../Navigation.jsx';
 import { DescriptionText } from './DescriptionField.jsx';
@@ -40,12 +42,7 @@ import {
 } from '../ui.jsx';
 const Ticket = lazy(() => import('./Ticket.jsx')),
   Config = lazy(() => import('./BoardConfig.jsx'));
-const ticketDragType = 'application/x-monexus-ticket';
-function dropSide(e) {
-  const box = e.currentTarget.getBoundingClientRect();
-  return e.clientY < box.top + box.height / 2 ? 'before' : 'after';
-}
-function TicketCard({ t, board, members, open, canMove, menu, marker, mark, move, endDrag }) {
+function TicketCard({ t, board, members, open, menu, marker, start, floating }) {
   const fields = board.fields.filter(
       (f) => f.enabled && f.card && !empty(t.values[f.key]),
     ),
@@ -55,20 +52,10 @@ function TicketCard({ t, board, members, open, canMove, menu, marker, mark, move
     <button
       type="button"
       className={'ticket-card' + (marker?.id === t.id ? ' drop-' + marker.side : '')}
-      data-ticket={t.id} onContextMenu={e => menu(e,t)}
-      draggable={canMove}
-      onDragStart={(e) => {
-        e.dataTransfer.setData('text/plain', t.id);
-        e.dataTransfer.setData(ticketDragType, t.id);
-        e.dataTransfer.effectAllowed = 'move';
-      }}
-      onDragEnd={endDrag}
-      onDragOver={e => {
-        if (!canMove || !e.dataTransfer.types.includes(ticketDragType)) return;
-        e.preventDefault(); e.stopPropagation(); mark({id:t.id, side:dropSide(e)});
-      }}
-      onDrop={e => { e.stopPropagation(); move(e, t.column, t.id, dropSide(e)); }}
-      onClick={() => open(t)}
+      data-ticket={t.id} data-movable={!!start || undefined} onContextMenu={menu && (e => menu(e,t))}
+      onDragStart={e=>e.preventDefault()} onPointerDown={start && (e=>start(e,t))}
+      tabIndex={floating ? -1 : undefined}
+      onClick={open && (() => open(t))}
     >
       <div className="card-top">
         <span className="key">{ticketKey(board, t)}</span>
@@ -204,8 +191,6 @@ export default function Board({
     [filter, filters] = useState(false),
     [config, setConfig] = useState(''),
     [ticket, edit] = useState(null),
-    [hover, over] = useState(''),
-    [marker, mark] = useState(null),
     [err, error] = useState('');
   useEffect(() => {
     if (newBoard) {
@@ -340,19 +325,14 @@ export default function Board({
       : (board?.columns || []).filter((c) => c.id !== 'backlog');
   const total = stages.reduce((n, c) => n + (board?.counts?.[c.id] || 0), 0),
     people = members.filter((m) => m.active && board?.memberIds.includes(m.id));
-  const endDrag = () => { over(''); mark(null); };
-  const move = async (e, col, anchor, side) => {
-    e.preventDefault();
-    endDrag();
-    const t = tickets.find(
-      (t) => t.id === e.dataTransfer.getData(ticketDragType),
-    );
+  const move = async (t, col, anchor, side, position) => {
     if (!t || anchor === t.id || !canMove) return;
     if (!anchor) {
       anchor = visible.filter(item => item.column === col).at(-1)?.id;
       side = 'after';
       if (t.column === col && (!anchor || anchor === t.id)) return;
     }
+    if(position)positions.current.set(t.id,position);
     const placement={id:t.id,rev:t.rev,col,anchor,side};setPending(placement);
     try {
       await api.command('ticket.save', {
@@ -366,6 +346,7 @@ export default function Board({
       setPending(p=>p===placement?null:p);tell(e);
     }
   };
+  const drag=useTicketDrag(boardElement,move,board?.id,canMove && (mode==='board' || backlog));
   return (
     <>
       {board ? (
@@ -584,24 +565,18 @@ export default function Board({
           )}
           <ErrorText error={err} />
           {mode === 'board' || (backlog && isAdmin(me)) ? (
-            <div ref={boardElement} className={'kanban' + (backlog && isAdmin(me) ? ' backlog-lanes' : '')}>
+            <div ref={boardElement} className={'kanban' + (drag.card ? ' moving' : '') + (backlog && isAdmin(me) ? ' backlog-lanes' : '')}>
+              {drag.card && createPortal(<div ref={drag.overlay} className={'moving-ticket'+(board.page?.compact?' compact-board':'')}
+                aria-hidden="true" style={{width:drag.card.width,left:drag.card.left,top:drag.card.top,transform:drag.card.transform}}>
+                <TicketCard t={drag.card.t} {...{board,members}} floating/>
+              </div>,document.body)}
               {stages.map((col) => {
                 const items = visible.filter((t) => t.column === col.id);
                 return (
                   <section
                     key={col.id}
-                    className={'lane ' + (hover === col.id ? 'dragging' : '')}
-                    onDragOver={(e) => {
-                      if (canMove && e.dataTransfer.types.includes(ticketDragType)) {
-                        e.preventDefault();
-                        mark(null);
-                        over(col.id);
-                      }
-                    }}
-                    onDragLeave={(e) => {
-                      if (!e.currentTarget.contains(e.relatedTarget)) over('');
-                    }}
-                    onDrop={(e) => move(e, col.id)}
+                    data-column={col.id}
+                    className={'lane ' + (drag.target?.col === col.id ? 'dragging' : '')}
                   >
                     <header>
                       <i className={'dot ' + col.color} />
@@ -620,10 +595,10 @@ export default function Board({
                       )}
                     </header>
                     <div className="lane-cards">
-                      {items.map((t) => (
+                      {items.map((t) => drag.card?.t.id===t.id ? <div key={t.id} data-origin={t.id} aria-hidden="true" style={{height:drag.card.height,flex:"none"}}/> : (
                         <TicketCard
                           key={t.id}
-                          {...{ t, board, members, canMove, marker, mark, move, endDrag }} menu={ticketMenu}
+                          {...{t,board,members}} start={canMove ? drag.start : null} marker={drag.target} menu={ticketMenu}
                           open={(t) => edit({ t })}
                         />
                       ))}

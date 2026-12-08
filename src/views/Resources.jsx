@@ -33,7 +33,7 @@ import {
   Empty,
   ErrorText,
   More,
-  usePages, useViewRefresh, useLoad,
+  usePages, useViewRefresh,
   useJob,
   openLink,
   saveFile,
@@ -302,7 +302,7 @@ export default function Resources({ api, me, members, area, contributions, share
     page = usePages(
       api,
       links ? 'links.list' : 'library.list',
-      links ? { scope } : { area, folder, ...(term ? {search:term} : area === 'drive' ? {location:'drive'} : {}) },
+      links ? { scope } : { area, folder, ...(term && {search:term}) },
     ),
     canEdit = isAdmin(me) || (links && scope === 'personal'),
     canUpload =
@@ -319,18 +319,7 @@ export default function Resources({ api, me, members, area, contributions, share
       area === 'drive' ? 'drive' : 'docs',
       me,
     );
-  const roots = useLoad(async () => {
-    if (area !== 'drive') return [];
-    const result = [];
-    let cursor;
-    do {
-      const block = await api.command('library.list',{area,folder:'',location:'roots',cursor:cursor || null});
-      result.push(...block.items);
-      cursor = block.next;
-    } while (cursor);
-    return result;
-  },[api,area]);
-  const refresh = () => { page.refresh(); roots.refresh(); };
+  const refresh = page.refresh;
   useViewRefresh(area, refresh);
   React.useEffect(() => {
     sessionStorage.setItem(
@@ -415,7 +404,7 @@ export default function Resources({ api, me, members, area, contributions, share
           }
         }}
         onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false); }}
-        onDrop={drop}>
+        onDrop={e=>drop(e)}>
         <div className="page-head">
           <h1>{names[area]}</h1>
           {(canUpload || (area === 'docs' && canLink)) && <small role="status">
@@ -429,11 +418,10 @@ export default function Resources({ api, me, members, area, contributions, share
           setPermission(sharing);share(null);setInvitation(null);
         } : null}/>}
         <FileBrowser
-          drive={area === "drive"} {...{api,area,shareReference,openReference}}
+          {...{api,area,shareReference,openReference}}
           name={names[area]}
           uid={me.id}
           path={folders}
-          roots={roots.data || []}
           loadFolder={(id, show) => job.run(async () => show(await api.command('library.shared',{id})))}
           dropFiles={canUpload ? drop : null}
           canMove={n => canEdit || (area === 'drive' && canUpload && n.kind !== 'folder' && n.by === me.id)}
@@ -482,11 +470,6 @@ export default function Resources({ api, me, members, area, contributions, share
                   {canEdit && (
                     <Btn icon={Folder} onClick={() => create('folder')}>New folder</Btn>
                   )}
-                  {canEdit && area === 'drive' && (
-                    <Btn icon={Folder} onClick={() => create('folder',{folder:'',topLevel:true})}>
-                      New top-level folder
-                    </Btn>
-                  )}
                   {canLink && (
                     <Btn icon={Link2} onClick={() => create('link')}>
                       New link
@@ -497,7 +480,7 @@ export default function Resources({ api, me, members, area, contributions, share
             </>
           }
         />
-        {!remove && <ErrorText error={job.error || roots.error} />}
+        {!remove && <ErrorText error={job.error} />}
         {remove && <Modal title={'Delete ' + remove.name + '?'} onClose={() => !job.busy && confirm(null)}>
           <div className="form-body">
             <p>{area === 'drive' && remove.kind === 'folder'

@@ -1,6 +1,7 @@
 import { containingFolders } from '../workspaceLinks.mjs';
 import FileViewer from './FileViewer.jsx';
 import { mayContribute } from '../../functions/core/model.mjs';
+import {VaultEditor,VaultHistory} from './VaultVersions.jsx';
 import FileBrowser from './FileBrowser.jsx';
 import {
   Permissions,
@@ -334,6 +335,7 @@ export default function Vault({ api, me, members, tell, contributions, sharedId,
   const [tab, tabs] = useState('Items'),
     [add, setAdd] = useState(''),
     [path, setPath] = useState([]),
+    [editing,setEditing]=useState(null), [history,setHistory]=useState(null),
     [access, editAccess] = useState(null),
     [reveal, show] = useState(null),
     [search, find] = useState(''),
@@ -347,6 +349,7 @@ export default function Vault({ api, me, members, tell, contributions, sharedId,
     setAdd('');
     editAccess(null);
     setMoving(null);
+    setEditing(null);
     page.refresh();
   };
   const open = (i,parents) =>
@@ -404,6 +407,9 @@ export default function Vault({ api, me, members, tell, contributions, sharedId,
           open={open}
           canManage={() => owner}
           permissions={editAccess}
+          canEditContent={i=>i.managed && ['upload','text'].includes(i.kind) &&
+            (owner || (i.by===me.id && mayContribute(contributions,'vault',me)))}
+          editContent={setEditing} history={setHistory}
           move={owner ? setMoving : null}
           tools={
             mayContribute(contributions, 'vault', me) && (
@@ -434,6 +440,8 @@ export default function Vault({ api, me, members, tell, contributions, sharedId,
           saved={finish}
         />
       )}
+      {editing && <VaultEditor api={api} item={editing} close={()=>setEditing(null)} saved={finish}/>}
+      {history && <VaultHistory api={api} item={history} members={members} close={()=>setHistory(null)}/>}
       {access && (
         <Permissions
           {...{ api, me, members }}

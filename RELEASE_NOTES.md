@@ -1,28 +1,18 @@
-## Boards and tickets
+## Boards
 
-- Select several files in **Media & files → Attach**, or drop files from File Explorer. Follow each upload’s progress.
-- Click a ticket description to edit it. Drag a card to see it move into place immediately.
-- Choose **Share ticket** to send a ticket to a member or channel. In chat, type a slash and a ticket prefix such as **/SH** to choose a board ticket.
+- Drag a ticket by its card. The whole card follows your pointer, and an insertion line shows where it will land. Press Escape to cancel.
 
-## Drive, Documentation and Sensitive data
+## Gmail
 
-- Search by name across folders or enter a folder path and press Enter. Use an item’s menu to copy its path or share a clickable reference in chat. Recipients open it with their existing access.
+- Open Resources → Gmail to read your Inbox and Sent mail side by side with the selected message. Page through older messages and download attachments.
+- Choose Compose to write an email or Reply from an open message. Existing Gmail connections carry over on the same computer.
 
-## Chats and meetings
+## Sensitive data
 
-- Replies show the original author and text or attachment. Click the quote to open the original message.
-- Open the GIF picker for six more animations, including confetti, sunrise and a rocket launch.
-- Get a quiet reminder five minutes before a scheduled meeting and an incoming-call alert when it starts, including meetings you organize.
-- Preview your camera and choose whether to join muted before entering a meeting. Screen sharing requests a visible presenter pointer on supported capture surfaces.
-- Choose a monitor for desktop banners and incoming calls in **Settings → Notifications**.
+- Open a secure text or uploaded file’s actions and choose Edit content. Edit text directly or choose a replacement file, then save a version.
+- Choose Version history to view or download earlier copies. Workspace owners and the original contributor with current access and contribution permission can edit and review history.
 
-## Resources and administration
+## Drive
 
-- Open **Gmail** below Figma to connect an inbox on this computer, preview recent subjects and senders, and open a thread in Gmail.
-- In **Apps & links**, search by app, domain or repository path, pin favorites and launch them in your browser.
-- In **Settings → AI assistant**, name separate MCP tokens for different assistants and revoke them individually.
-- In **Administration → Members → Manage**, remove a membership and its workspace access.
-
-## Updates
-
-- **Install update** now shows download and verification progress while the next version is prepared for restart.
+- Browse Drive in the same table as Documentation. Existing top-level folders appear alongside other folders and files.
+- Use the search box to find an item or enter its path. Use the breadcrumbs to return to a parent folder.
