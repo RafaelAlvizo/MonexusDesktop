@@ -187,6 +187,20 @@ async function check() {
   };
   const denied = async (token, name, p) =>
     assert.equal((await call(token, name, p)).isError, true, name);
+  const named = await command(owner,'mcp.create',{name:'Release test',permission:'read',lifetime:'temporary'});
+  const second = await command(owner,'mcp.create',{name:'Second assistant',permission:'read',lifetime:'permanent'});
+  const status = await command(owner,'mcp.status');
+  assert.deepEqual(new Set(status.tokens.map(key=>key.id)),new Set(['legacy',named.id,second.id]));
+  assert.equal(JSON.stringify(status).includes('digest'),false);
+  assert.ok((await tools(named.token)).includes('list_members'));
+  await command(owner,'mcp.revoke',{id:named.id});
+  assert.equal((await rpc(named.token,'ping')).status,401);
+  assert.equal((await rpc(second.token,'ping')).status,200);
+  const victim=await setup('member');
+  await denied(m,'workspace_action',{action:'member.remove',parameters:{member:victim,rev:0}});
+  await use(t,'workspace_action',{action:'member.remove',parameters:{member:victim,rev:0}});
+  assert.equal((await fs.doc('members/'+victim).get()).exists,false);
+  assert.equal((await rtdb.ref('directory/'+victim+'/active').get()).val(),false);
   await verifyTicketAndPasswordChanges({owner,member,outside,t,m,o,use,denied});
   const rootId = 'drive_' + Date.now(), nested = rootId + '_nested', fileId = rootId + '_file';
   const library = (token,action,parameters) => use(token,'workspace_action',{action,parameters});
@@ -539,7 +553,8 @@ async function check() {
     });
   assert.equal(deliveries, 1);
   await use(t, 'delete_webhook', { id: hook.id, rev: 1 });
-  const cursorHook=await use(t,'register_webhook',{
+  const hookToken=await command(owner,'mcp.create',{name:'Cursor integration',permission:'full',lifetime:'temporary',workspaceControl:true});
+  const cursorHook=await use(hookToken.token,'register_webhook',{
     url:'https://api2.cursor.sh/automations/webhook/00000000-0000-0000-0000-000000000000',
     events:['message.created','mention.created']
   });
@@ -595,6 +610,9 @@ async function check() {
     await mcpChatEvent(event);await mcpChatEvent(event);
     assert.equal(posted,1);
   }finally{https.request=originalRequest;}
+  await command(owner,'mcp.revoke',{id:hookToken.id});
+  assert.equal((await use(t,'list_webhooks')).items.find(h=>h.id===cursorHook.id).active,false);
+  await dispatch('outbox',{...channelEvent,id:'revoked_'+group},()=>{throw Error('Revoked webhook delivered');});
   await use(t,'delete_webhook',{id:cursorHook.id,rev:2});
   assert.equal((await fs.doc('mcpWebhookCredentials/'+cursorHook.id).get()).exists,false);
   const read = await grant(owner, ['chat.read', 'team.read']);

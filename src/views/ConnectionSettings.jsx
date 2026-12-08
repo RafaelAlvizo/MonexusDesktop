@@ -86,9 +86,8 @@ export function AssistantConnection({ api }) {
   const tokenAreas=['chat','files','meetings','team','eod','figma','webhooks','boards','notes','library','whiteboards','settings'];
   const [token, setToken] = useState(''), [reveal, setReveal] = useState(false);
   const job = useJob(), status = useLoad(() => api.command('mcp.status'), [api]);
-  const current = status.data;
-  const active = current?.active ?? (current?.expires > Date.now());
-  const currentPermission = current?.permission || (current?.write ? 'write' : 'read');
+  const [name,setName] = useState(''), [issuedId,setIssuedId] = useState('');
+  const entries = status.data?.tokens || [];
   return (
     <section className="panel stack">
       <h2>Connect an AI assistant</h2>
@@ -96,6 +95,7 @@ export function AssistantConnection({ api }) {
       <Label name="MCP server URL">
         <input readOnly value={api.mcpUrl} onFocus={e => e.target.select()} />
       </Label>
+      <Label name="Assistant or token name"><input maxLength={80} value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Project assistant"/></Label>
       <div className="form-grid">
         <Label name="Token lifetime">
           <select value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={job.busy}>
@@ -123,11 +123,11 @@ export function AssistantConnection({ api }) {
           })}
         </fieldset>)}</div>}
       </div>}
-      <small>Unrestricted tokens at all permission levels can look up workspace members by name or ID. Generating a new token revokes your previous token.</small>
-      {active && <p role="status">{currentPermission === 'full' && !current.workspaceControl ? 'Legacy full access' : tokenPermissions[currentPermission]?.label} token
-        {current.lifetime === 'permanent' ? ' · No expiration.' : ' · Expires ' + new Date(current.expires).toLocaleDateString() + '.'}</p>}
-      {active && current.scopes?.length > 0 && <small>Allowed scopes · {current.scopes.join(', ')}</small>}
-      {active && currentPermission === 'full' && !current.workspaceControl && <small>Choose Full access and generate a replacement to enable messaging, meetings, and workspace administration.</small>}
+      {entries.map(key => <div className="resource-row" key={key.id}>
+        <div><strong>{key.name}</strong><small>{key.permission==='full' && !key.workspaceControl ? 'Legacy full access' : tokenPermissions[key.permission]?.label} · {key.expires ? 'Expires '+new Date(key.expires).toLocaleDateString() : 'No expiration'}{key.scopes?.length ? ' · '+key.scopes.join(', ') : ''}</small></div>
+        <Btn disabled={job.busy} onClick={()=>job.run(async()=>{
+          await api.command('mcp.revoke',{id:key.id}); if(issuedId===key.id) setToken(''); status.refresh();
+        })}>Revoke</Btn></div>)}
       {token && <div className="stack">
         <Label name="Personal access token">
           <input type={reveal ? 'text' : 'password'} autoComplete="off" spellCheck={false} readOnly value={token} onFocus={e => e.target.select()} />
@@ -138,16 +138,13 @@ export function AssistantConnection({ api }) {
         </div>
       </div>}
       <div className="row">
-        <Btn kind="primary" disabled={job.busy || !lifetime || !permission || (restricted && !selected.length)} onClick={()=>job.run(async ()=>{
-          const result = await api.command('mcp.create',{lifetime,permission,workspaceControl:permission === 'full',...(restricted?{scopes:selected}:{})});
-          setReveal(false); setToken(result.token); status.refresh();
+        <Btn kind="primary" disabled={job.busy || !name.trim() || !lifetime || !permission || (restricted && !selected.length)} onClick={()=>job.run(async ()=>{
+          const result = await api.command('mcp.create',{name:name.trim(),lifetime,permission,workspaceControl:permission === 'full',...(restricted?{scopes:selected}:{})});
+          setName(''); setIssuedId(result.id); setReveal(false); setToken(result.token); status.refresh();
         })}>Generate token</Btn>
-        {(token || active) && <Btn disabled={job.busy} onClick={()=>job.run(async ()=>{
-          await api.command('mcp.revoke'); setToken(''); setReveal(false); status.refresh();
-        })}>Revoke token</Btn>}
       </div>
       <ErrorText error={job.error || status.error}/>
-      {active && <CursorWebhooks api={api}/>}
+      {entries.length > 0 && <CursorWebhooks api={api}/>}
     </section>
   );
 }

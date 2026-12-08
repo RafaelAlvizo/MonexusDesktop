@@ -1,3 +1,4 @@
+import { parseWorkspaceLink } from '../workspaceLinks.mjs';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Bold, Italic, Underline, Strikethrough, Baseline, CaseSensitive, Link2 } from 'lucide-react';
 import { reactionChoices, validFormat } from '../../functions/core/chat.mjs';
@@ -40,7 +41,7 @@ export function EmojiPicker({ quick, onPick, onSave, close, reaction }) {
   </Modal>;
 }
 
-const art = [['heart','Sending love'], ['star','Gold star'], ['coffee','Coffee break'], ['plane','On its way']];
+const art = [['heart','Sending love'], ['star','Gold star'], ['coffee','Coffee break'], ['plane','On its way'], ['confetti','Celebrate'], ['typing','Thinking'], ['sunrise','Good morning'], ['check','All done'], ['waves','Hello'], ['launch','Launching']];
 export function MediaPicker({ initial, select, close }) {
   const upload = useRef(null);
   const [kind, choose] = useState(initial), [error, fail] = useState(''), [loading, load] = useState(false);
@@ -77,7 +78,7 @@ export function FormatBar({ apply, pressed }) {
       onMouseDown={e => e.preventDefault()} onClick={() => apply(kind)}/>)}</div>;
 }
 
-export function FormattedBody({ message, members }) {
+export function FormattedBody({ message, members, openReference }) {
   const { body } = message, marks = (message.formats || []).filter(m => validFormat(m, body.length));
   const links = Array.from(body.matchAll(/https?:\/\/[^\s<>]+/g), m => ({ start: m.index, end: m.index+m[0].length, href: m[0] }));
   const mentions = message.mentionAll ? Array.from(body.matchAll(/(?:^|\s)(@all)(?=$|[\s.,!?])/giu),
@@ -89,10 +90,14 @@ export function FormattedBody({ message, members }) {
     for (let at = body.indexOf(label); at !== -1; at = body.indexOf(label, at + label.length))
       mentions.push({ start: at, end: at + label.length });
   }
-  const ranges = [...marks,...links,...mentions];
+  const references = Array.from(body.matchAll(/monexus:\/\/[^\s<>]+/g), m=>({start:m.index,end:m.index+m[0].length,ref:parseWorkspaceLink(m[0])})).filter(r=>r.ref);
+  const ranges = [...marks,...links,...mentions,...references];
   const bounds = [...new Set([0,body.length,...ranges.flatMap(r => [r.start,r.end])])].sort((a,b) => a-b);
   return <p>{bounds.slice(0,-1).map((start,i) => {
     const covers = r => r.start <= start && r.end > start;
+    const reference = references.find(covers);
+    if(reference) return reference.start === start && (openReference ? <button type="button" key={start} className="inline-chat-link workspace-reference"
+      onClick={()=>openReference?.(reference.ref)}>{reference.ref.label}</button> : <strong key={start}>{reference.ref.label}</strong>);
     const styles = marks.filter(covers), href = styles.find(m => m.kind === 'link')?.href || links.find(covers)?.href;
     let node = body.slice(start,bounds[i+1]);
     if (mentions.some(covers)) node = <mark>{node}</mark>;

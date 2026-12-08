@@ -1,3 +1,4 @@
+import {containingFolders} from '../workspaceLinks.mjs';
 import FileBrowser from './FileBrowser.jsx';
 import FileViewer from './FileViewer.jsx';
 import { PeoplePicker } from './Sharing.jsx';
@@ -9,6 +10,7 @@ import {
 } from './Sharing.jsx';
 import React, { useState } from 'react';
 import {
+  Github, Globe, MessageCircle, Search, Star,
   Plus,
   Folder,
   Link2,
@@ -245,7 +247,14 @@ function ShareFile({api,me,members,item,manage,close}) {
     </div><footer>{manage && <Btn onClick={manage}>Manage access</Btn>}<Btn onClick={close}>Cancel</Btn><Btn kind="primary" disabled={!selected.length || job.busy}
       onClick={()=>job.run(async()=>{await api.command('library.share',{id:item.id,recipients:selected});close();})}>Share file</Btn></footer></Modal>;
 }
-export default function Resources({ api, me, members, area, contributions, sharedId }) {
+function linkInfo(value) {
+  try {
+    const url=new URL(value),host=url.hostname.toLowerCase().replace(/^www\./,'');
+    return {host,route:url.pathname==='/'?'':url.pathname,Icon:host==='github.com'?Github:
+      ['chatgpt.com','claude.ai','gemini.google.com'].includes(host)?MessageCircle:Globe};
+  } catch {return {host:'',route:'',Icon:Globe};}
+}
+export default function Resources({ api, me, members, area, contributions, sharedId, shareReference, openReference }) {
   const [scope, setScope] = useState(() =>
       sessionStorage.getItem('monexus.links.' + me.id) === 'personal'
         ? 'personal'
@@ -263,6 +272,7 @@ export default function Resources({ api, me, members, area, contributions, share
       }
     }),
     [search, find] = useState(''),
+    [stars,setStars]=useState(()=>{try{return JSON.parse(localStorage.getItem('monexus.starredLinks.'+me.id)) || [];}catch{return [];}}),
     [kind, setKind] = useState('link'),
     [permission, setPermission] = useState(null),
     [moving, setMoving] = useState(null),
@@ -276,19 +286,23 @@ export default function Resources({ api, me, members, area, contributions, share
   React.useEffect(() => {
     if (!sharedId) return;
     let active = true;
-    api.command('library.shared', {id: sharedId}).then(n => {
+    api.command('library.shared', {id: sharedId}).then(async n => {
+      if(n.area!==area) throw Error('This reference belongs to a different library.');
+      const parents=await containingFolders(api,area,n);
       if (!active) return;
-      if (n.kind === 'folder') path([n]);
-      else setInvitation(n);
+      path(n.kind==='folder'?[...parents,n]:parents);
+      if(n.kind!=='folder') setInvitation(n);
     }).catch(e => { if (active) job.setError(e.message); });
     return () => { active = false; };
   }, [api, sharedId]);
+  const [term,setTerm]=useState('');
+  React.useEffect(()=>{const t=setTimeout(()=>setTerm(/[\\/]/.test(search)?'':search.trim().slice(0,160)),200);return ()=>clearTimeout(t);},[search]);
   const folder = folders.at(-1)?.id || '',
     links = area === 'links',
     page = usePages(
       api,
       links ? 'links.list' : 'library.list',
-      links ? { scope } : { area, folder, ...(area === 'drive' ? {location:'drive'} : {}) },
+      links ? { scope } : { area, folder, ...(term ? {search:term} : area === 'drive' ? {location:'drive'} : {}) },
     ),
     canEdit = isAdmin(me) || (links && scope === 'personal'),
     canUpload =
@@ -387,6 +401,9 @@ export default function Resources({ api, me, members, area, contributions, share
       }
     });
   }
+  React.useEffect(()=>{if(links && search && page.next && !page.loading && !page.error) page.more();},[links,search,page.next,page.loading,page.error]);
+  const matchingLinks=links ? page.items.filter(n=>[n.name,n.url,n.description].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a,b)=>Number(stars.includes(b.id))-Number(stars.includes(a.id))) : [];
   if (!links)
     return (
       <div className={'page files-page' + (dragging ? ' drop-target' : '')}
@@ -412,7 +429,7 @@ export default function Resources({ api, me, members, area, contributions, share
           setPermission(sharing);share(null);setInvitation(null);
         } : null}/>}
         <FileBrowser
-          drive={area === "drive"} api={api}
+          drive={area === "drive"} {...{api,area,shareReference,openReference}}
           name={names[area]}
           uid={me.id}
           path={folders}
@@ -443,10 +460,10 @@ export default function Resources({ api, me, members, area, contributions, share
           remove={n => { job.setError(''); confirm(n); }}
           canRemove={n => canEdit || (n.by === me.id && (n.kind === 'file' ? canUpload : n.kind === 'link' && canLink))}
           download={n=>job.run(()=>saveFile(api,n.file,n.name))}
-          open={(n) =>
+          open={(n,parents) =>
             job.run(async () => {
               if (n.kind === 'folder') {
-                path([...folders, n]);
+                path([...(parents || (search ? await containingFolders(api,area,n) : folders)), n]);
                 find('');
               } else if (n.kind === 'link') await openLink(n.url);
               else if (n.ready) setInvitation(n);
@@ -552,43 +569,25 @@ export default function Resources({ api, me, members, area, contributions, share
           sessionStorage.setItem('monexus.links.' + me.id, s);
         }}
       />
-      <div className="panel">
-        {page.items.map((n) => (
-          <div className="resource-row" key={n.id}>
-            <span className="resource-icon">
-              <Link2 size={19} />
-            </span>
-            <button
-              className="resource-name"
-              onClick={() => job.run(() => openLink(n.url))}
-            >
-              <strong>{n.name}</strong>
-              <small>{n.description || n.url}</small>
-            </button>
-            {canEdit && (
-              <>
-                <IconButton
-                  icon={Settings2}
-                  label={'Edit ' + n.name}
-                  onClick={() => edit(n)}
-                />
-                <IconButton
-                  icon={Trash2}
-                  label={'Remove ' + n.name}
-                  onClick={() => confirm(n)}
-                />
-              </>
-            )}
-            <IconButton
-              icon={ExternalLink}
-              label={'Open ' + n.name}
-              onClick={() => job.run(() => openLink(n.url))}
-            />
-          </div>
-        ))}
-        {!page.items.length && !page.loading && (
-          <Empty>No links in this collection.</Empty>
-        )}
+      <div className="launcher-tools"><label className="browser-search"><Search size={16}/><input type="search" aria-label="Find apps and links"
+        placeholder="Search names, repos or domains…" value={search} onChange={e=>find(e.target.value)}/></label>
+        <Btn icon={Github} onClick={()=>openLink('https://github.com/')}>GitHub</Btn>
+        <Btn icon={MessageCircle} onClick={()=>openLink('https://chatgpt.com/')}>ChatGPT</Btn></div>
+      <div><div className="launch-grid">{matchingLinks.map(n=>{
+        const {host,route,Icon}=linkInfo(n.url);
+        return <article className="launch-card" key={n.id}>
+          <div className="section-line"><span className="resource-icon"><Icon size={22}/></span>
+            <IconButton icon={Star} label={(stars.includes(n.id)?'Unpin ':'Pin ')+n.name} aria-pressed={stars.includes(n.id)} onClick={()=>{
+              const next=stars.includes(n.id)?stars.filter(id=>id!==n.id):[n.id,...stars];setStars(next);localStorage.setItem('monexus.starredLinks.'+me.id,JSON.stringify(next));
+            }}/></div>
+          <button className="resource-name" onClick={()=>job.run(()=>openLink(n.url))}><small>{host}</small><strong>{n.name}</strong>
+            {route && <small>{route}</small>}{n.description && <span>{n.description}</span>}</button>
+          <div className="row"><Btn icon={ExternalLink} onClick={()=>job.run(()=>openLink(n.url))}>Open</Btn>
+            {canEdit && <><IconButton icon={Settings2} label={'Edit '+n.name} onClick={()=>edit(n)}/>
+              <IconButton icon={Trash2} label={'Remove '+n.name} onClick={()=>confirm(n)}/></>}</div>
+        </article>;
+      })}</div>
+        {!matchingLinks.length && !page.loading && <Empty>{search?'No matching apps or links.':'No links in this collection.'}</Empty>}
         <More page={page} />
         <ErrorText error={job.error} />
       </div>

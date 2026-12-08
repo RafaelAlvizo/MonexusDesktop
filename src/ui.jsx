@@ -337,8 +337,28 @@ export function Attachments({ api, scope, canAdd }) {
     [percent, setPercent] = useState(0),
     task = useRef(),
     [paused, pause] = useState(false);
+  const running = useRef(false), [current,setCurrent] = useState(''), [dragging,drag] = useState(false);
+  function attach(files) {
+    if (!canAdd || running.current || !files.length) return;
+    running.current = true;
+    job.run(async () => {
+      const failed = [];
+      try {
+        for (const [i,file] of files.entries()) {
+          setCurrent((i+1)+' of '+files.length+' · '+file.name); setPercent(0); pause(false);
+          try { await api.upload(scope,file,setPercent,t => { task.current=t; }); }
+          catch (e) { failed.push(file.name+' · '+humanError(e)); }
+          finally { task.current=null; }
+        }
+      } finally { running.current=false; setCurrent(''); page.refresh(); }
+      if (failed.length) throw Error(failed.join('\n'));
+    });
+  }
   return (
-    <section className="attachments">
+    <section className={'attachments'+(dragging?' file-drop-active':'')}
+      onDragOver={e=>{ if(canAdd && e.dataTransfer.types.includes('Files')) { e.preventDefault(); drag(true); } }}
+      onDragLeave={e=>{ if(!e.currentTarget.contains(e.relatedTarget)) drag(false); }}
+      onDrop={e=>{ if(e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.stopPropagation(); drag(false); attach(Array.from(e.dataTransfer.files)); } }}>
       <div className="section-line">
         <h3>
           <Paperclip size={15} /> Media &amp; files
@@ -347,25 +367,11 @@ export function Attachments({ api, scope, canAdd }) {
           <label className="btn compact">
             <Plus size={14} /> Attach
             <input
-              type="file"
+              type="file" multiple
               hidden
               disabled={job.busy}
               onChange={(e) => {
-                const file = e.target.files[0];
-                e.target.value = '';
-                if (file)
-                  job.run(async () => {
-                    setPercent(0);
-                    pause(false);
-                    try {
-                      await api.upload(scope, file, setPercent, (t) => {
-                        task.current = t;
-                      });
-                      page.refresh();
-                    } finally {
-                      task.current = null;
-                    }
-                  });
+                attach(Array.from(e.target.files)); e.target.value = '';
               }}
             />
           </label>
@@ -374,7 +380,7 @@ export function Attachments({ api, scope, canAdd }) {
       {job.busy && (
         <div className="row">
           <progress value={percent} max="100" />
-          {percent}%
+          {current} · {percent}%
           {task.current && (
             <Btn
               onClick={() => {
@@ -389,7 +395,7 @@ export function Attachments({ api, scope, canAdd }) {
       )}
       {page.items.map(file => <AttachmentPreview key={file.id} api={api} file={file} />)}
       {!page.loading && !page.items.length && (
-        <span className="muted">No attachments yet.</span>
+        <span className="muted">{canAdd ? "Drop files here or choose Attach." : "No attachments yet."}</span>
       )}
       <More page={page} />
       <ErrorText error={job.error} />

@@ -63,8 +63,32 @@ internal class WorkspaceWindow : Form {
         card.FormClosed+=(s,e)=>{messages.Remove(card); ArrangeMessages();};
         ArrangeMessages(); card.Show();
     }
+    const string BannerSettings = @"Software\Monexus\Workspace";
+    static string SelectedDisplay() {
+        return Convert.ToString(Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\" + BannerSettings,"BannerDisplay",""));
+    }
+    static Screen BannerScreen() {
+        string id=SelectedDisplay();
+        foreach(var screen in Screen.AllScreens) if(screen.DeviceName==id) return screen;
+        return Screen.FromPoint(Cursor.Position);
+    }
+    void ShowNoticeCard(CoreWebView2 core,string account,string signal,string title,string body,bool reminder) {
+        if(messages.Count==4) messages[0].Close();
+        var card=new MessageAlert(signal,title,body,"",()=>{
+            if(receiver) {
+                InstallPaths.StartInstalledExecutable(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Monexus.exe"),"");
+                return;
+            }
+            RestoreWorkspace();
+            if(reminder) core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="open_meetings",account=notificationAccount}));
+            if(signal!="" && account==notificationAccount) core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="open_notification",account,signal}));
+        },null);
+        messages.Add(card);
+        card.FormClosed+=(s,e)=>{messages.Remove(card);ArrangeMessages();};
+        ArrangeMessages();card.Show();
+    }
     void ArrangeMessages() {
-        var area=Screen.FromPoint(Cursor.Position).WorkingArea;
+        var area=BannerScreen().WorkingArea;
         int bottom=area.Bottom-12;
         for(int i=messages.Count-1;i>=0;i--) {
             var card=messages[i]; bottom-=card.Height;
@@ -610,6 +634,30 @@ internal class WorkspaceWindow : Form {
                 try {
                     var msg=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
                     string command=Convert.ToString(msg["command"]);
+                    if(command=="gmail_inbox" && !receiver){
+                        string account=Convert.ToString(msg["account"]),requestId=Convert.ToString(msg["requestId"]);
+                        if(account!="" && account==notificationAccount){
+                            object result=null;string failure="";
+                            try {
+                                string action=Convert.ToString(msg["action"]);
+                                result=await Task.Run(()=>GmailInbox.Request(account,action,
+                                    msg.ContainsKey("email") ? Convert.ToString(msg["email"]) : "",
+                                    msg.ContainsKey("password") ? Convert.ToString(msg["password"]) : ""));
+                            } catch(Exception ex) { failure=ex.GetBaseException().Message; }
+                            if(account==notificationAccount && !IsDisposed)
+                                core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="gmail_inbox",account,requestId,result,error=failure}));
+                        }
+                    }
+                    if(command=="list_displays" || command=="banner_display"){
+                        if(command=="banner_display") {
+                            var id=Convert.ToString(msg["display"]);
+                            if(id=="" || Array.Exists(Screen.AllScreens,screen=>screen.DeviceName==id))
+                                using(var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(BannerSettings)) key.SetValue("BannerDisplay",id);
+                            ArrangeMessages();
+                        }
+                        var screens=Array.ConvertAll(Screen.AllScreens,screen=>new {id=screen.DeviceName,width=screen.Bounds.Width,height=screen.Bounds.Height,primary=screen.Primary});
+                        core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="banner_displays",screens,selected=SelectedDisplay()}));
+                    }
                     if(command=="workspace_ready" && !receiver) {
                         shellReady = true;
                         if (pendingDetails) showDetails();
@@ -647,7 +695,7 @@ internal class WorkspaceWindow : Form {
                         string room=Convert.ToString(msg["room"]);
                         if(invitePrompt!=null) invitePrompt.Dispose();
                         inviteRoom=room;
-                        var prompt=new MeetingInvitation(Convert.ToString(msg["caller"]), Convert.ToString(msg["title"]), join=>{
+                        var prompt=new MeetingInvitation(Convert.ToString(msg["caller"]), Convert.ToString(msg["title"]), BannerScreen().WorkingArea, msg.ContainsKey("scheduled") && Convert.ToBoolean(msg["scheduled"]), join=>{
                             if (!IsDisposed) core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="meeting_invite_action",room,join=join==true,dismissed=!join.HasValue}));
                         });
                         invitePrompt=prompt;
@@ -678,8 +726,13 @@ internal class WorkspaceWindow : Form {
                         string argsUpdate = msg.ContainsKey("version") && Version.TryParse(Convert.ToString(msg["version"]),out confirmed)
                             ? "/update /confirmed:"+confirmed.ToString() : "/update";
                         argsUpdate += " /running:" + BuildVersion.Value;
-                        if(File.Exists(setup))InstallPaths.StartInstalledExecutable(setup,argsUpdate);
-                        else MessageBox.Show(this,"Run the Monexus Workspace installer to enable updates.");
+                        try {
+                            if(!File.Exists(setup)) throw new FileNotFoundException("Run the Monexus Workspace installer to enable updates.");
+                            using(var updater=Process.Start(new ProcessStartInfo(setup,argsUpdate){UseShellExecute=false,WorkingDirectory=InstallPaths.Root})) {
+                                await Task.Run(()=>updater.WaitForExit());
+                            }
+                        } catch(Exception error) { MessageBox.Show(this,error.Message,"Monexus update"); }
+                        finally { if(!IsDisposed) core.PostWebMessageAsJson("{\"kind\":\"update_finished\"}"); }
                     }
                     if(command=="open_link")OpenWeb(Convert.ToString(msg["url"]));
                     if(command=="minimize")WindowState=FormWindowState.Minimized;
@@ -708,6 +761,9 @@ internal class WorkspaceWindow : Form {
                         }
                         if(banner && msg.ContainsKey("channel") && !String.IsNullOrEmpty(Convert.ToString(msg["channel"]))) {
                             ShowChatAlert(core,Convert.ToString(msg["account"]),signal,title,body,Convert.ToString(msg["conversation"]));
+                        } else if(banner && (SelectedDisplay()!="" || msg.ContainsKey("reminder"))) {
+                            ShowNoticeCard(core,msg.ContainsKey("account") ? Convert.ToString(msg["account"]) : "",signal,title,body,msg.ContainsKey("reminder"));
+                            if(sound) System.Media.SystemSounds.Asterisk.Play();
                         } else if(banner && (!Visible || WindowState==FormWindowState.Minimized || GetForegroundWindow()!=Handle)){
                             try { Banner(title,body,sound,launch); core.PostWebMessageAsJson("{\"kind\":\"notification_delivery\",\"method\":\"windows\",\"accepted\":true}"); }
                             catch (Exception error) {

@@ -103,7 +103,7 @@ export function callVideo({ devices, picker, send, sendAudio = async () => {}, p
         try {
           // Open the native picker within the button's user activation.
           const options = {
-            video:{displaySurface:surface}, audio:{restrictOwnAudio:true},
+            video:{displaySurface:surface,cursor:"always"}, audio:{restrictOwnAudio:true},
             monitorTypeSurfaces:surface === 'window' ? 'exclude' : 'include', surfaceSwitching:'exclude',
             windowAudio:'window', systemAudio:'exclude',
           };

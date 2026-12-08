@@ -1,3 +1,4 @@
+import {resolveFolderPath,parseWorkspaceLink,workspaceLink,pathName,containingFolders} from '../workspaceLinks.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
@@ -14,7 +15,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { IconButton, More } from '../ui.jsx';
+import { IconButton, More, ErrorText, useJob } from '../ui.jsx';
 import { accessSummary } from './Sharing.jsx';
 
 const typeNames = {
@@ -56,7 +57,7 @@ function Thumbnail({ api, item, icon:Icon }) {
     {url ? <img src={url} alt="" onError={() => setUrl('')}/> : <Icon strokeWidth={1.35}/>}</span>;
 }
 export default function FileBrowser({
-  drive = false, api,
+  drive = false, api, area, shareReference, openReference,
   name,
   path,
   roots = [], dropFiles, relocate, loadFolder, canMove = () => true,
@@ -83,6 +84,14 @@ export default function FileBrowser({
     }),
     [hover, setHover] = useState(''),
     [layout, arrange] = useState(() => localStorage.getItem('monexus.drive.view.' + uid) || 'grid');
+  const job=useJob();
+  async function address() {
+    const ref=parseWorkspaceLink(search.trim());
+    if(ref) { openReference(ref); return; }
+    const result=await resolveFolderPath(api,area,search,name,path);
+    navigate(result.path);
+    if(result.item) open(result.item,result.path);
+  }
   const grid = drive && layout === 'grid';
   const folder = path.at(-1)?.id || '', location = folder || '$drive';
   const drag = useRef(null);
@@ -157,7 +166,7 @@ export default function FileBrowser({
     setOrders(next); localStorage.setItem('monexus.drive.order.'+uid,JSON.stringify(next)); chooseSort('custom');
   }
   function dragProps(item, group, destination, sidebar=false) {
-    if (!drive) return {};
+    if (!drive || search) return {};
     function operation(e) {
       if (e.dataTransfer.types.includes('Files')) return dropFiles && destination !== undefined ? 'upload' : '';
       const source = drag.current;
@@ -252,12 +261,14 @@ export default function FileBrowser({
           <input
             type="search"
             aria-label="Search files"
-            placeholder="Search this location"
+            placeholder="Search or enter a path…"
+            onKeyDown={e=>{if(e.key==='Enter' && /[\\/]/.test(search)) {e.preventDefault();job.run(address);}}}
             value={search}
             onChange={(e) => onSearch(e.target.value)}
           />
         </label>
       </div>
+      <ErrorText error={job.error}/>
       <div className="browser-tools">
         <div className="row wrap">{tools}</div>
         {drive && <div className="drive-layout" aria-label="Drive view">{[['grid',LayoutGrid],['list',List]].map(([value,Icon]) =>
@@ -395,6 +406,11 @@ export default function FileBrowser({
               else open(n);
             },
           )}
+          {action('Share in chat',Link2,n=>shareReference(workspaceLink(area,[n.id],n.name)))}
+          {action('Copy path',Folder,n=>job.run(async()=>{
+            const parents=await containingFolders(api,area,n);
+            await navigator.clipboard.writeText([name,...parents.map(x=>pathName(x.name)),pathName(n.name)].join('\\'));
+          }))}
           {download && menu.item.kind==='file' && menu.item.ready && action('Download',Download,download)}
           {permissions &&
             canManage(menu.item) &&

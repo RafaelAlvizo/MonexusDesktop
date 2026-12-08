@@ -1,6 +1,6 @@
 {
   "name": "Monexus Workspace",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "transport": "streamable-http",
   "endpoint": "https://us-central1-monexus-main-db.cloudfunctions.net/assistantMcp",
   "authentication": "Bearer personal access token",
@@ -83,6 +83,7 @@
     "meeting.signal": "meetings.write",
     "meeting.participants": "meetings.read",
     "member.save": "team.write",
+    "member.remove": "team.write",
     "roles.list": "team.read",
     "roles.save": "team.write",
     "contributions.get": "settings.read",
@@ -390,6 +391,7 @@
               "meeting.signal",
               "meeting.participants",
               "member.save",
+              "member.remove",
               "roles.list",
               "roles.save",
               "contributions.get",

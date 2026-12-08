@@ -53,6 +53,7 @@ function Member({ api, me, initial, onClose, saved }) {
   const [email, set] = useState(initial?.email || ''),
     [role, choose] = useState(initial?.role || 'member'),
     [active, enable] = useState(initial?.active ?? true),
+    [confirm, setConfirm] = useState(false),
     job = useJob();
   return (
     <Modal
@@ -82,10 +83,15 @@ function Member({ api, me, initial, onClose, saved }) {
         </Check>
         <ErrorText error={job.error} />
       </div>
+      {initial && confirm && <p className="form-body" role="alert">Remove {initial.name} from the workspace? They will lose access immediately. Their past messages and tickets stay in the workspace.</p>}
       <footer>
+        {initial && <Btn kind="danger" disabled={job.busy} onClick={() => confirm ? job.run(async()=>{
+          await api.command('member.remove',{member:initial.id,rev:initial.rev || 0}); saved();
+        }) : setConfirm(true)}>{confirm ? 'Confirm removal' : 'Remove membership'}</Btn>}
+        {confirm && <Btn onClick={()=>setConfirm(false)}>Cancel</Btn>}
         <Btn
           kind="primary"
-          disabled={job.busy}
+          disabled={job.busy || confirm}
           onClick={() =>
             job.run(async () => {
               await api.command('member.save', { email, active, role });

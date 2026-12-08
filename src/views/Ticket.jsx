@@ -1,3 +1,4 @@
+import { workspaceLink } from '../workspaceLinks.mjs';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Plus,
@@ -254,7 +255,7 @@ export default function Ticket({
   members,
   me,
   tickets,
-  onOpen,
+  onOpen, shareReference,
   onClose,
   tell,
 }) {
@@ -334,6 +335,7 @@ export default function Ticket({
       subtitle={t ? ticketKey(board, t) + '  /  ' + board.name : board.name}
       onClose={close}
     >
+      {t && <div className="ticket-share"><Btn icon={Link2} onClick={()=>shareReference(workspaceLink('ticket',[board.id,t.id],ticketKey(board,t)))}>Share ticket</Btn></div>}
       {t && (
         <Tabs
           values={[

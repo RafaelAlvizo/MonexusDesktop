@@ -1,3 +1,4 @@
+import { containingFolders } from '../workspaceLinks.mjs';
 import FileViewer from './FileViewer.jsx';
 import { mayContribute } from '../../functions/core/model.mjs';
 import FileBrowser from './FileBrowser.jsx';
@@ -329,7 +330,7 @@ function Audit({ api }) {
     </div>
   );
 }
-export default function Vault({ api, me, members, tell, contributions }) {
+export default function Vault({ api, me, members, tell, contributions, sharedId, shareReference, openReference }) {
   const [tab, tabs] = useState('Items'),
     [add, setAdd] = useState(''),
     [path, setPath] = useState([]),
@@ -337,7 +338,8 @@ export default function Vault({ api, me, members, tell, contributions }) {
     [reveal, show] = useState(null),
     [search, find] = useState(''),
     [moving, setMoving] = useState(null),
-    page = usePages(api, 'vault.list', { folder: path.at(-1)?.id || '' }),
+    [term,setTerm]=useState(''),
+    page = usePages(api, 'vault.list', { folder: path.at(-1)?.id || '',search:term }),
     job = useJob();
   useViewRefresh('vault',page.refresh);
   const owner = me.role === 'owner';
@@ -347,10 +349,10 @@ export default function Vault({ api, me, members, tell, contributions }) {
     setMoving(null);
     page.refresh();
   };
-  const open = (i) =>
+  const open = (i,parents) =>
     job.run(async () => {
       if (i.kind === 'folder') {
-        setPath([...path, i]);
+        setPath([...(parents || (search ? await containingFolders(api,'vault',i) : path)), i]);
         find('');
         return;
       }
@@ -361,6 +363,16 @@ export default function Vault({ api, me, members, tell, contributions }) {
         show({ name: i.name, value: await b.text() });
       }
     });
+  React.useEffect(()=>{const t=setTimeout(()=>setTerm(/[\\/]/.test(search)?'':search.trim().slice(0,160)),200);return ()=>clearTimeout(t);},[search]);
+  React.useEffect(()=>{
+    if(!sharedId) return;
+    let live=true;
+    api.command('vault.item',{id:sharedId}).then(async item=>{
+      const parents=await containingFolders(api,'vault',item);
+      if(live) {setPath(parents);open(item,parents);}
+    }).catch(e=>{if(live) job.setError(e.message);});
+    return ()=>{live=false;};
+  },[api,sharedId]);
   return (
     <div className="page files-page">
       <div className="page-head">
@@ -378,7 +390,7 @@ export default function Vault({ api, me, members, tell, contributions }) {
       )}
       {tab === 'Items' ? (
         <FileBrowser
-          name="Sensitive data"
+          area="vault" {...{api,shareReference,openReference}} name="Sensitive data"
           uid={me.id}
           path={path}
           navigate={(p) => {

@@ -4,7 +4,7 @@ import {
   profileImage,
 } from './ConnectionSettings.jsx';
 import React, { useEffect, useRef, useState } from 'react';
-import { desktop } from '../native.mjs';
+import { desktop,nativeAction } from '../native.mjs';
 import { messageSound, messageVolume, messageSounds, playMessageSound } from '../messageSound.mjs';
 import { ringtoneVolume, setRingtoneVolume, getMeetingRingtone, meetingRingtones, meetingSoundEnabled, ringMeeting, setMeetingRingtone, setMeetingSound } from '../meetingAudio.mjs';
 import { Btn, Label, Check, Tabs, ErrorText, useJob } from '../ui.jsx';
@@ -16,6 +16,19 @@ import {
   onlineMode,
   isAdmin,
 } from '../../functions/core/model.mjs';
+function BannerDisplay() {
+  const [displays,set]=useState(null);
+  useEffect(()=>{
+    const receive=e=>{if(e.data?.kind==='banner_displays') set(e.data);};
+    const refresh=()=>nativeAction('list_displays');
+    desktop.addEventListener('message',receive);window.addEventListener('focus',refresh);refresh();
+    return ()=>{desktop.removeEventListener('message',receive);window.removeEventListener('focus',refresh);};
+  },[]);
+  return <Label name="Notification display on this computer"><select value={displays?.selected || ''} disabled={!displays}
+    onChange={e=>nativeAction('banner_display',{display:e.target.value})}><option value="">Automatic</option>
+    {displays?.selected && !displays.screens.some(s=>s.id===displays.selected) && <option value={displays.selected}>Disconnected display · using automatic placement</option>}
+    {displays?.screens.map((s,i)=><option key={s.id} value={s.id}>Display {i+1} · {s.width} × {s.height}{s.primary?' · Primary':''}</option>)}</select></Label>;
+}
 const deliveryLabels = { inbox: 'Inbox', banner: 'Banner', sound: 'Sound' };
 export function DeliveryOptions({ value, onChange, inherit = false, policy, personal = false }) {
   const [group, choose] = useState('Boards');
@@ -210,6 +223,7 @@ export default function Preferences({
             </Label>
             <Btn onClick={() => { preview.current?.(); preview.current = playMessageSound(messageTone, msgVolume); }}>Preview message sound</Btn>
           </div>
+          {desktop && <BannerDisplay/>}
           {desktop && <Check checked={p.closedInvites !== false} onChange={e => patch({closedInvites:e.target.checked})}>
             Receive meeting invitations at Windows sign-in
           </Check>}

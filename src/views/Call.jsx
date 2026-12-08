@@ -436,6 +436,13 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   useEffect(() => {
     if (ready) media.current?.sync(active);
   }, [rows, ready, now]);
+  const appliedDevices = useRef(false);
+  useEffect(()=>{
+    if (!ready || appliedDevices.current || !entry.devices) return;
+    appliedDevices.current=true;
+    if(entry.devices.camera) video.current.camera().catch(e=>fail(e.message));
+    if(entry.devices.mic) toggleMic().catch(e=>fail(e.message));
+  },[ready,entry.devices]);
   async function ensureMixer() {
     const audio = audioContext.current;
     if (!audio || !media.current) throw Error('Audio is still connecting. Try again.');

@@ -319,6 +319,26 @@ function Month({ day, select, rooms }) {
     </aside>
   );
 }
+function Prejoin({uid,busy,join}) {
+  const [camera,setCamera] = useState(false), [mic,setMic] = useState(false), [error,fail] = useState('');
+  const [ready,setReady] = useState(false), preview = useRef(null);
+  useEffect(() => {
+    if (!camera) return;
+    let live = true, stream;
+    const id = meetingPreference(uid,'camera','');
+    navigator.mediaDevices.getUserMedia({video:id ? {deviceId:{ideal:id}} : true,audio:false}).then(result=>{
+      if (!live) { result.getTracks().forEach(t=>t.stop()); return; }
+      stream=result; preview.current.srcObject=result; setReady(true);
+    }).catch(e=>{ if(live) { fail(e.message); setCamera(false); } });
+    return ()=>{live=false; stream?.getTracks().forEach(t=>t.stop());};
+  },[uid,camera]);
+  return <div className="prejoin panel stack">
+    <div className="preview-screen">{camera ? <video ref={preview} muted autoPlay playsInline/> : <span>Camera is off</span>}</div>
+    <div className="row wrap"><Btn aria-pressed={camera} disabled={busy} onClick={()=>{setReady(false);fail('');setCamera(!camera);}}>{camera?'Turn camera off':'Preview camera'}</Btn>
+    <Btn aria-pressed={mic} disabled={busy} onClick={()=>setMic(!mic)}>{mic?'Mute microphone':'Unmute microphone'}</Btn></div>
+    <small>{mic?'Your microphone will be on when you join.':'You will join muted.'}</small><ErrorText error={error}/>
+    <Btn kind="primary" disabled={busy || (camera && !ready)} onClick={()=>join({camera,mic})}>{busy?'Joining…':'Join meeting'}</Btn></div>;
+}
 export default function Meetings({
   api,
   me,
@@ -350,7 +370,7 @@ export default function Meetings({
   const [roomListReady, setRoomListReady] = useState(false);
   const [refreshVersion, bump] = useState(0);
   useViewRefresh("meetings", () => bump(n => n + 1));
-  const attempted = useRef(''), reportPlan=useRef(onPlan);
+  const reportPlan=useRef(onPlan);
   reportPlan.current=onPlan;
   useEffect(()=>{if(plan && !plan.meeting) reportPlan.current?.(plan.mode);},[plan]);
   useEffect(() => {
@@ -402,20 +422,20 @@ export default function Meetings({
     return () => { clearTimeout(wake); if (desktop && reminders) nativeAction('meeting_alarm', { delay:0 }); };
   }, [nextBoundary, reminders]);
   const seen = (id, phase) => 'monexus.meeting.' + me.id + '.' + id + '.' + phase;
-  const inviteKey = m => seen(m.id, 'open' + (m.invitations?.[me.id]?.at || ''));
-  const modeFor = m => deliveryFor(m.instant || m.invitations?.[me.id] ? 'meeting_call' : 'meeting_reminder', policy, prefs, prefs.presence);
+  const inviteKey = m => seen(m.id, 'open' + (m.invitations?.[me.id]?.at || (m.instant ? '' : m.start)));
+  const modeFor = (m, opening = true) => deliveryFor(opening ? 'meeting_call' : 'meeting_reminder', policy, prefs, prefs.presence);
   useEffect(() => {
     if (sharingPrivate || !policy || !reminders || ['Do Not Disturb', 'Offline'].includes(prefs.presence)) return;
     for (const m of rooms) {
-      if (meetingEnded(m, now) || m.host === me.id || m.removed?.includes(me.id)) continue;
-      const mode = modeFor(m), remaining = m.start - now;
+      if (meetingEnded(m, now) || (m.instant && m.host === me.id) || m.removed?.includes(me.id)) continue;
+      const remaining = m.start - now, mode = modeFor(m,remaining <= 0);
       if ((!mode.sound && !mode.banner) || remaining > 5 * minute) continue;
       const opening = remaining <= 0, key = opening ? inviteKey(m) : seen(m.id, 'soon' + m.start);
       if (localStorage.getItem(key) || (opening && (now >= invitationTime(m) + windowMs || call || invite))) continue;
       if (opening) { setInvite(m.id); break; }
       localStorage.setItem(key, '1');
       const title = 'Meeting in ' + Math.ceil(remaining / minute) + ' min';
-      if (desktop && !receiver) nativeAction('deliver_notification', { title, body:m.title, banner:mode.banner, sound:mode.sound });
+      if (desktop) nativeAction('deliver_notification', { title, body:m.title, banner:mode.banner, sound:false, reminder:true });
       else if (!receiver && mode.banner) tell(title + ' · ' + m.title);
     }
   }, [rooms, now, call, invite, me.id, prefs, policy, reminders, sharingPrivate]);
@@ -424,6 +444,7 @@ export default function Meetings({
     setInvite(null);
   }
   async function declineMeeting(m) {
+    if (m.host === me.id) { dismissMeeting(m); return; }
     await api.command('meeting.decline', { id: m.id, invitationAt: invitationTime(m) });
     dismissMeeting(m);
   }
@@ -433,7 +454,7 @@ export default function Meetings({
     localStorage.setItem(inviteKey(m), '1');
     setInvite(null);
   }
-  async function join(m) {
+  async function join(m, devices) {
     if (joining.current || call) return;
     joining.current = true;
     const sessionKey = 'monexus.call.' + me.id + '.' + m.id;
@@ -445,17 +466,12 @@ export default function Meetings({
       localStorage.setItem(inviteKey(m), '1');
       setInvite(null);
       setJoinMessage('');
-      setCall({ id: m.id, room: m, session, ...result });
+      setCall({ id: m.id, room: m, session, devices, ...result });
     } finally {
       joining.current = false;
     }
   }
   const target = callRoom && rooms.find(m => m.id === callRoom);
-  useEffect(() => {
-    if (!target || attempted.current === target.id) return;
-    attempted.current = target.id;
-    join(target).catch(e => setJoinMessage(e.message));
-  }, [target]);
   function closeCall() {
     if (desktop) nativeAction('close_window');
     else window.close();
@@ -476,13 +492,13 @@ export default function Meetings({
     const receive = event => {
       if (event.data?.kind !== 'meeting_invite_action' || event.data.room !== incoming.id) return;
       if (event.data.join) job.run(() => openMeeting(incoming));
-      else if (event.data.dismissed) dismissMeeting(incoming);
+      else if (event.data.dismissed || incoming.host === me.id) dismissMeeting(incoming);
       else job.run(() => declineMeeting(incoming)).then(() => {
         if (!localStorage.getItem(inviteKey(incoming))) setInvite(null);
       });
     };
     desktop.addEventListener('message', receive);
-    nativeAction('meeting_invite', { room:incoming.id, title:incoming.title, caller:caller?.name || 'A teammate' });
+    nativeAction('meeting_invite', { room:incoming.id, title:incoming.title, caller:caller?.name || 'A teammate', scheduled:!incoming.instant });
     return () => {
       desktop.removeEventListener('message', receive); nativeAction('dismiss_invite', { room:incoming.id });
     };
@@ -512,8 +528,9 @@ export default function Meetings({
     <>
       {callRoom && !call && <section className="page">
         <h1>{target?.title || 'Meeting'}</h1>
-        <p role="status">{joinMessage || error || (roomListReady && !target ? 'This meeting is unavailable for your account.' : 'Connecting to the meeting…')}</p>
-        {joinMessage && target && !meetingEnded(target, now) && <Btn disabled={job.busy} onClick={() => job.run(() => join(target))}>Join again</Btn>}
+        {target && !meetingEnded(target,now) ? <Prejoin key={target.id} uid={me.id} busy={job.busy}
+          join={devices => job.run(()=>join(target,devices))}/> : <p role="status">{error || (roomListReady ? 'This meeting is unavailable.' : 'Opening meeting…')}</p>}
+        {joinMessage && <p role="status">{joinMessage}</p>}
         <ErrorText error={job.error}/>
         <Btn onClick={closeCall}>Close window</Btn>
       </section>}
@@ -645,7 +662,7 @@ export default function Meetings({
           >
             <Avatar person={caller}/>
             <div>
-              <h3>{caller?.name || 'A teammate'}</h3><p>is inviting you to a meeting</p><strong>{incoming.title}</strong>
+              <h3>{caller?.name || 'A teammate'}</h3><p>{incoming.instant ? 'is inviting you to a meeting' : 'Scheduled meeting starting now'}</p><strong>{incoming.title}</strong>
               <div className="row">
                 {joinButton(incoming)}
                 <Btn kind="danger" disabled={job.busy} onClick={() => job.run(() => declineMeeting(incoming))}>Decline</Btn>

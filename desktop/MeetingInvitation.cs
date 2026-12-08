@@ -5,20 +5,19 @@ using System.Windows.Forms;
 internal sealed class MeetingInvitation : Form {
     readonly Action<bool?> answer;
     bool answered;
-    internal MeetingInvitation(string caller, string meeting, Action<bool?> answer) {
+    internal MeetingInvitation(string caller, string meeting, Rectangle screen, bool scheduled, Action<bool?> answer) {
         this.answer = answer;
         Text = "Monexus Workspace"; TopMost = true; ShowInTaskbar = true;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.White; FormBorderStyle = FormBorderStyle.FixedDialog;
         MinimizeBox = MaximizeBox = false; AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(362, 226); StartPosition = FormStartPosition.Manual;
-        var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(screen.Left + (screen.Width - Width) / 2, screen.Top + (screen.Height - Height) / 2);
         var initials = Initials(caller);
         var avatar = new Label { Text=initials, Bounds=new Rectangle(155,16,52,48), BackColor=Color.FromArgb(36,101,84),
             ForeColor=Color.White, Font=new Font("Segoe UI",17,FontStyle.Bold), TextAlign=ContentAlignment.MiddleCenter };
         Controls.Add(avatar);
-        Line(caller,75,28,15,true); Line("is inviting you to a meeting",105,22,10,false); Line(meeting,128,26,11,true);
+        Line(caller,75,28,15,true); Line(scheduled ? "Scheduled meeting starting now" : "is inviting you to a meeting",105,22,10,false); Line(meeting,128,26,11,true);
         var join = Button("Join", 18, Color.FromArgb(29,101,222), true);
         var decline = Button("Decline", 186, Color.FromArgb(188,51,70), false);
         AcceptButton = join; CancelButton = decline;

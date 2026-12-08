@@ -437,6 +437,15 @@ async function getWorkspace(user) {
         cb(serverOffset);
       });
     },
+    async boardReferences(board) {
+      const stages=board.columns.filter(c=>c.id!=='backlog').map(c=>c.id), items=[];
+      const base=f.collection(db,'boards',board.id,'tickets');
+      for(let i=0;i<stages.length;i+=30) {
+        const rows=await f.getDocs(f.query(base,f.where('column','in',stages.slice(i,i+30))));
+        items.push(...rows.docs.map(doc=>doc.data()));
+      }
+      return items;
+    },
     watchBoard(board, count, cb, fail, stages, placedCounts = {}) {
       const base = f.collection(db, 'boards', board, 'tickets');
       const groupIds = [];

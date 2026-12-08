@@ -1,3 +1,4 @@
+import {workspaceLink} from '../workspaceLinks.mjs';
 import { quickMenu } from '../Navigation.jsx';
 import { createPortal } from 'react-dom';
 import {
@@ -38,7 +39,7 @@ import {
   UsersRound,
 } from 'lucide-react';
 import {
-  channelActions,
+  ticketKey, channelActions,
   channelAllows,
   isAdmin,
   presenceLabel,
@@ -211,6 +212,18 @@ function MessageMedia({ api, channel, message }) {
   return <>{files.map(file => <AttachmentPreview key={file.id} {...{api,file}}/>)}
     {files.length < (message.attachmentCount || 1) && <MediaPlaceholder/>}</>;
 }
+function replySummary(message) {
+  if (!message) return 'Original message unavailable';
+  if (message.deleted) return 'Message deleted';
+  const files=Object.values(message.mediaFiles || {}).map(f=>f.name).filter(Boolean);
+  return [message.body, ...files, !files.length && message.hasMedia && 'Attachment',message.poll?.question].filter(Boolean).join(' · ') || 'Message';
+}
+function ReplyQuote({api,channel,id,known,members,onOpen}) {
+  const loaded=useLoad(()=>known ? null : api.command('channel.message',{channel,id}),[api,channel,id,!!known]);
+  const original=known || loaded.data;
+  return <button className="quoted" disabled={!original} onClick={()=>onOpen(original)}>
+    <strong>{members.find(p=>p.id===original?.by)?.name || 'Reply'}</strong> {loaded.loading && !original ? 'Loading message…' : replySummary(original).slice(0,180)}</button>;
+}
 const previews = new WeakMap();
 function recentMessages(api) {
   if (!previews.has(api)) previews.set(api, new Map());
@@ -231,7 +244,7 @@ function Feed({
   inboxMessage,
   saveDraft,
   channels,
-  refreshChannels,
+  refreshChannels, boards, openReference,
 }) {
   const [recent, setRecent] = useState(
       () => recentMessages(api).get(ch.id) || [],
@@ -268,7 +281,7 @@ function Feed({
     [historyState, setHistoryState] = useState('loading'),
     [historyAttempt, retryHistory] = useState(0),
     [liveHistory, setLiveHistory] = useState(false),
-    [openedPost, setOpenedPost] = useState(null),
+    [openedPost, setOpenedPost] = useState(null), [original,showOriginal]=useState(null),
     job = useJob();
   const outbox = conversationOutbox(api, ch.id);
   const reactionQueue = conversationReactions(api, ch.id);
@@ -302,6 +315,16 @@ function Feed({
         )
         .slice(0, 8)
     : [];
+  const slash = caret < 0 ? null : body.slice(0,caret).match(/(?:^|\s)\/([a-z0-9-]*)$/i);
+  const term=slash?.[1].replaceAll('-','').toUpperCase();
+  const matches = term===undefined ? [] : boards.filter(b=>b.prefix.startsWith(term) || term.startsWith(b.prefix));
+  const boardIds=matches.map(b=>b.id).join(',');
+  const suggestions=useLoad(async()=> (await Promise.all(matches.map(async b=>(await api.boardReferences(b)).map(t=>({
+    key:ticketKey(b,t), title:t.values.title,link:workspaceLink('ticket',[b.id,t.id],ticketKey(b,t))
+  }))))).flat(),[api,boardIds]);
+  const tickets = slash ? (suggestions.data || []).filter(t=>t.key.replaceAll('-','').startsWith(term) ||
+    t.key.replace(/-0*/,'').startsWith(term)) : [];
+  const pickTicket = t=>{insert(t.link+' ',caret-slash[1].length-1,caret);setCaret(-1);};
   function editBody(next, caretAfter, replacement) {
     const change = replacement || textChange(body, next, caretAfter);
     const { start, end, nextEnd: tail } = change;
@@ -589,28 +612,9 @@ function Feed({
                           ]);
                         }}/>
                       </div>}>
-                      {m.reply && (
-                        <button
-                          className="quoted"
-                          onClick={() =>
-                            command('message', { id: m.reply }).then(
-                              (x) =>
-                                x &&
-                                tell(
-                                  x.deleted
-                                    ? 'Message deleted'
-                                    : x.body || 'Attachment',
-                                ),
-                            )
-                          }
-                        >
-                          ↳{' '}
-                          {all.find((x) => x.id === m.reply)?.body ||
-                            'View replied-to message'}
-                        </button>
-                      )}
+                      {m.reply && <ReplyQuote api={api} channel={ch.id} id={m.reply} known={all.find(x=>x.id===m.reply)} members={members} onOpen={showOriginal}/>}
                       {m.forwarded && <small>Forwarded</small>}
-                      {m.body && <FormattedBody message={m} members={members} />}
+                      {m.body && <FormattedBody message={m} members={members} openReference={openReference} />}
                       {m.poll && (
                         <PollResult
                           poll={m.poll}
@@ -804,9 +808,14 @@ function Feed({
         }}>
           {reply && (
             <button className="quoted" onClick={() => to(null)}>
-              Replying to {reply.body.slice(0, 65)} ×
+              Replying to {members.find(p=>p.id===reply.by)?.name || 'teammate'} · {replySummary(reply).slice(0,100)} ×
             </button>
           )}
+          {slash && <div className="mention-results ticket-results" role="listbox" aria-label="Board tickets">
+            {tickets.map((t,i)=><button type="button" key={t.link} role="option" aria-selected={i===choice%tickets.length}
+              onMouseDown={e=>e.preventDefault()} onClick={()=>pickTicket(t)}><strong>{t.key}</strong> {t.title}</button>)}
+            {!tickets.length && <small>{suggestions.loading?'Finding tickets…':suggestions.error || 'No matching board tickets'}</small>}
+          </div>}
           {candidates.length > 0 && (
             <div
               className="mention-results"
@@ -840,12 +849,17 @@ function Feed({
               'Message ' +
               (ch.kind === 'direct' ? '' : '#') +
               ch.name +
-              ' · @ to mention'
+              ' · @ mention · / ticket'
             }
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
               if (formatOpen && (e.ctrlKey || e.metaKey) && ['b','i','u'].includes(e.key.toLowerCase())) {
                 e.preventDefault(); format({b:'bold',i:'italic',u:'underline'}[e.key.toLowerCase()]); return;
+              }
+              if (tickets.length && !e.shiftKey && ['ArrowDown','ArrowUp','Tab','Enter','Escape'].includes(e.key)) {
+                e.preventDefault(); if(e.key==='Escape') setCaret(-1);
+                else if(e.key.startsWith('Arrow')) setChoice((choice+tickets.length+(e.key==='ArrowDown'?1:-1))%tickets.length);
+                else pickTicket(tickets[choice%tickets.length]); return;
               }
               if (candidates.length && !e.shiftKey) {
                 const index = choice % candidates.length;
@@ -927,6 +941,11 @@ function Feed({
           </div>
         </div>
       )}
+      {original && <Modal title="Replied-to message" subtitle={members.find(p=>p.id===original.by)?.name} onClose={()=>showOriginal(null)}>
+        <div className="form-body scroll">{original.deleted?'Message deleted':<>
+          <FormattedBody message={{...original,body:original.body || ''}} {...{members,openReference}}/>
+          {original.poll && <PollResult poll={original.poll} me={me} enabled={false}/>}
+          {original.hasMedia && <MessageMedia api={api} channel={ch.id} message={original}/>}</>}</div></Modal>}
       {forwarding && <Modal title="Forward message" subtitle={ch.name} onClose={() => { if (!job.busy) setForwarding(null); }}>
         <div className="form-body"><Label name="Send to"><select autoFocus value={destination}
           disabled={job.busy} onChange={e => chooseDestination(e.target.value)}>
@@ -1102,7 +1121,7 @@ export default function Channels({
   onSelect,
   onProfile,
   popOut,
-  initialPeer, compose, closeCompose, onDirectory, onVisit,
+  boards,openReference,initialPeer, compose, closeCompose, onDirectory, onVisit,
   tell,
 }) {
   const [list, setList] = useState([]), [directoryReady,setDirectoryReady]=useState(false),
@@ -1440,7 +1459,7 @@ export default function Channels({
               <Feed
                 key={ch.id}
                 inboxMessage={inboxMessage?.channel === ch.id ? inboxMessage : null}
-                channels={list} refreshChannels={() => refresh(n => n + 1)} {...{ api, ch, me, members, tell, presence, meeting, onProfile, popOut }}
+                boards={boards} openReference={openReference} channels={list} refreshChannels={() => refresh(n => n + 1)} {...{ api, ch, me, members, tell, presence, meeting, onProfile, popOut }}
                 initialDraft={drafts.current[peerId || ch.id] || ''}
                 saveDraft={value => { drafts.current[peerId || ch.id] = value; }}
                 configure={isAdmin(me) && !peerId ? () => setEdit(ch) : null}

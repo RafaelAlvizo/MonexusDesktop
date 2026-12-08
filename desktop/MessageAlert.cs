@@ -59,7 +59,7 @@ internal sealed class MessageAlert : Form {
     internal MessageAlert(string signal,string title,string body,string conversation,Action open,Action<string,string> reply) {
         Signal=signal; ShowInTaskbar=false; FormBorderStyle=FormBorderStyle.None;
         StartPosition=FormStartPosition.Manual; AutoScaleMode=AutoScaleMode.None;
-        ClientSize=new Size(364,142); DoubleBuffered=true; BackColor=Color.White;
+        ClientSize=new Size(364,reply==null ? 96 : 142); DoubleBuffered=true; BackColor=Color.White;
         AccessibleName="Monexus message notification";
         using(var shape=Rounded(ClientRectangle,18)) Region=new Region(shape);
         Font=SystemFonts.MessageBoxFont;
@@ -71,7 +71,7 @@ internal sealed class MessageAlert : Form {
         initials=words.Length==0 ? "M" : StringInfo.GetNextTextElement(words[0]).ToUpperInvariant();
         if(words.Length>1) initials+=StringInfo.GetNextTextElement(words[words.Length-1]).ToUpperInvariant();
 
-        var brand=new Label { Text="Monexus  ·  Message", Font=brandFont, ForeColor=green, Bounds=new Rectangle(68,13,242,17) };
+        var brand=new Label { Text=reply==null ? "Monexus Workspace" : "Monexus  ·  Message", Font=brandFont, ForeColor=green, Bounds=new Rectangle(68,13,242,17) };
         var heading=new Label { Text=title, Font=titleFont, ForeColor=ink, Bounds=new Rectangle(67,30,255,22), AutoEllipsis=true, UseMnemonic=false };
         preview.Bounds=new Rectangle(68,56,275,35); preview.Text=body; preview.ForeColor=Color.FromArgb(69,86,84);
         preview.AutoEllipsis=true; preview.UseMnemonic=false;
@@ -97,8 +97,9 @@ internal sealed class MessageAlert : Form {
         input.TextChanged+=(s,e)=>send.Enabled=!pending && input.Text.Trim().Length>0;
         send.Click+=(s,e)=>{if(pending || input.Text.Trim().Length==0)return;pending=true;send.Enabled=false;input.ReadOnly=true;reply(input.Text.Trim(),requestId);};
         Controls.AddRange(new Control[]{brand,heading,preview,dismiss,input,send});
+        input.Visible=send.Visible=reply!=null;
         if(animate) Opacity=0;
-        Shown+=(s,e)=>{NativeHint(input.Handle,"Reply to "+conversation); life.Start();idle.Start();frames.Start();};
+        Shown+=(s,e)=>{if(reply!=null) NativeHint(input.Handle,"Reply to "+conversation); life.Start();idle.Start();frames.Start();};
         frames.Tick+=(s,e)=>Frame();
     }
     static readonly Color ReplyColor=Color.FromArgb(243,247,245);

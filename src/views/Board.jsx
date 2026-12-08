@@ -1,6 +1,7 @@
+import { workspaceLink } from '../workspaceLinks.mjs';
 import { quickMenu } from '../Navigation.jsx';
 import { DescriptionText } from './DescriptionField.jsx';
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   PanelsTopLeft,
   Columns3,
@@ -54,7 +55,7 @@ function TicketCard({ t, board, members, open, canMove, menu, marker, mark, move
     <button
       type="button"
       className={'ticket-card' + (marker?.id === t.id ? ' drop-' + marker.side : '')}
-      onContextMenu={e => menu(e,t)}
+      data-ticket={t.id} onContextMenu={e => menu(e,t)}
       draggable={canMove}
       onDragStart={(e) => {
         e.dataTransfer.setData('text/plain', t.id);
@@ -173,13 +174,15 @@ export default function Board({
   jump,
   clearJump,
   tell,
-  onProfile,
+  onProfile, shareReference,
 }) {
+  const [pending,setPending]=useState(null), boardElement=useRef(null), positions=useRef(new Map());
   const [deleting, setDeleting] = useState(null);
   const deletion = useJob();
   function ticketMenu(e,t) {
     quickMenu(e, [
       {label:'Open ticket',run:()=>edit({t})},
+      {label:'Share in chat',run:()=>shareReference(workspaceLink('ticket',[board.id,t.id],ticketKey(board,t)))},
       {label:'Copy ticket ID',run:()=>navigator.clipboard.writeText(ticketKey(board,t))},
       isAdmin(me) && {label:'Delete ticket',run:()=>setDeleting({board:board.id,t})},
     ]);
@@ -212,11 +215,10 @@ export default function Board({
   }, [newBoard]);
   useEffect(() => {
     if (!board) return;
-    setTickets([]);
     return api.watchBoard(
       board.id,
       limit,
-      setTickets,
+      rows=>{setTickets(rows);setPending(p=>p && !rows.some(t=>t.id===p.id && t.rev>p.rev) ? p : null);},
       (e) => {
         setTickets([]);
         error(humanError(e));
@@ -273,7 +275,28 @@ export default function Board({
     );
   }, [board?.rev]);
   const filtering=!!(priority || person || due || Object.values(fields).some(Boolean));
-  const visible = tickets.filter(
+  let ordered=tickets;
+  if(pending) {
+    const source=tickets.find(t=>t.id===pending.id);
+    if(source && source.rev===pending.rev) {
+      ordered=tickets.filter(t=>t.id!==pending.id);
+      const anchor=ordered.findIndex(t=>t.id===pending.anchor);
+      ordered.splice(anchor<0?ordered.length:anchor+Number(pending.side==='after'),0,{...source,column:pending.col});
+    }
+  }
+  useLayoutEffect(()=>{
+    const previous=positions.current,next=new Map();
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for(const el of boardElement.current?.querySelectorAll('[data-ticket]') || []) {
+      const id=el.dataset.ticket,rect=el.getBoundingClientRect(),old=previous.get(id);
+      next.set(id,rect);
+      if(!reduced && old && (old.left!==rect.left || old.top!==rect.top))
+        el.animate([{transform:'translate('+(old.left-rect.left)+'px,'+(old.top-rect.top)+'px)'},{transform:'none'}],
+          {duration:160,easing:'ease-out'});
+    }
+    positions.current=next;
+  },[tickets,pending]);
+  const visible = ordered.filter(
     (t) =>
       (t.column === 'backlog') === (backlog && isAdmin(me)) &&
       Object.entries(fields).every(
@@ -330,6 +353,7 @@ export default function Board({
       side = 'after';
       if (t.column === col && (!anchor || anchor === t.id)) return;
     }
+    const placement={id:t.id,rev:t.rev,col,anchor,side};setPending(placement);
     try {
       await api.command('ticket.save', {
         board: board.id,
@@ -339,7 +363,7 @@ export default function Board({
         ...(anchor && { [side]: anchor }),
       });
     } catch (e) {
-      tell(e);
+      setPending(p=>p===placement?null:p);tell(e);
     }
   };
   return (
@@ -560,7 +584,7 @@ export default function Board({
           )}
           <ErrorText error={err} />
           {mode === 'board' || (backlog && isAdmin(me)) ? (
-            <div className={'kanban' + (backlog && isAdmin(me) ? ' backlog-lanes' : '')}>
+            <div ref={boardElement} className={'kanban' + (backlog && isAdmin(me) ? ' backlog-lanes' : '')}>
               {stages.map((col) => {
                 const items = visible.filter((t) => t.column === col.id);
                 return (
@@ -705,7 +729,7 @@ export default function Board({
         )}
         {ticket && board && (
           <Ticket
-            {...{ api, board, members, me, tickets }}
+            {...{ api, board, members, me, tickets, shareReference }}
             initial={ticket.t}
             column={ticket.column}
             onClose={() => edit(null)}

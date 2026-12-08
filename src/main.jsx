@@ -1,8 +1,9 @@
+import ShareReference from './views/ShareReference.jsx';
 import React, { Activity, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import {
-  Layers3, LayoutDashboard, Presentation, Puzzle, SquarePen,
+  Mail, Layers3, LayoutDashboard, Presentation, Puzzle, SquarePen,
   PanelsTopLeft,
   MessagesSquare,
   Inbox,
@@ -58,6 +59,7 @@ const Admin = lazy(() => import('./views/Admin.jsx')),
   Plugins = lazy(() => import('./views/Plugins.jsx')),
   BuddyDetails = lazy(() => import('./views/Plugins.jsx').then(module => ({ default: module.BuddyDetails }))),
   Channels = lazy(() => import('./views/Channels.jsx')),
+  Gmail = lazy(()=>import('./views/Gmail.jsx')),
   FigmaResource = lazy(() => import('./views/Figma.jsx')),
   Meetings = lazy(() => import('./views/Meetings.jsx')),
   Eod = lazy(() => import('./views/Eod.jsx')),
@@ -79,11 +81,12 @@ const nav = [
   ['vault', 'Sensitive data', KeyRound],
   ['links', 'Apps & links', Link2],
   ['figma', 'Figma', FigmaIcon],
+  ['gmail','Gmail',Mail],
   ['canvas', 'Whiteboards', Presentation],
   ['eod', 'EOD', CalendarCheck],
   ['plugins', 'Plugin library', Puzzle],
 ];
-const rememberedViews = new Set(['boards','directory','settings','admin','inbox','plugins','figma','canvas','notes','vault','docs','drive','links']);
+const rememberedViews = new Set(['boards','directory','settings','admin','inbox','plugins','figma','gmail','canvas','notes','vault','docs','drive','links']);
 const windowViews = new Set(['notes', 'meetings', 'docs', 'drive', 'vault', 'channels']);
 const windowParams = new URLSearchParams(location.search);
 const detached = windowViews.has(windowParams.get('window')) && windowParams.get('window');
@@ -200,6 +203,7 @@ function SidebarSizer() {
 function App({ showRelease, showBuddy }) {
   const sharingPrivate = usePresentationPrivacy();
   const [compose, setCompose] = useState(null);
+  const [reference,setReference]=useState('');
   const [opened,setOpened]=useState([]), [targets,setTargets]=useState({}), [dashboardChannels,setDashboardChannels]=useState(null);
   const [profileId, setProfileId] = useState('');
   const [meetingRequest, requestMeeting] = useState(null);
@@ -257,7 +261,7 @@ function App({ showRelease, showBuddy }) {
     selectBoard('');
     setView(detached || 'dashboard');
     setOpened(detached && rememberedViews.has(detached) ? [detached] : []);
-    setTargets({}); setDashboardChannels(null);
+    setTargets({}); setReference(''); setDashboardChannels(null);
     requestMeeting(null);
     setPrefs(defaultPrefs); setPrefsAccount(null);
     setApi(next);
@@ -267,7 +271,7 @@ function App({ showRelease, showBuddy }) {
     if (!detached) nativeAction("invite_receiver", { enabled:false });
     restore.current++;
     if (!detached) localStorage.removeItem('monexus.live');
-    setProfileId(''); setChatAlerts([]);
+    setReference(''); setProfileId(''); setChatAlerts([]);
     navigation.current++;
     setCompose(null); setOpened([]); setTargets({}); setDashboardChannels(null); setNotice('');
     setChannelId('');
@@ -526,6 +530,7 @@ function App({ showRelease, showBuddy }) {
     if (!desktop || !me || detached) return;
     const receive = e => {
       if (e.data?.account !== api.uid) return;
+      if (e.data.kind === 'open_meetings') go('meetings');
       if (e.data.kind === 'open_notification') openSignal(e.data.signal);
       if (e.data.kind === 'reply_notification') {
         const {signal,body,requestId} = e.data;
@@ -553,7 +558,13 @@ function App({ showRelease, showBuddy }) {
     (r) => r[0],
   );
   const shared = {
-    contributions, policy, policyError,
+    contributions, policy, policyError, boards, shareReference:setReference,
+    openReference:({area,ids}) => {
+      if(area==='ticket') {
+        if(!boards.some(b=>b.id===ids[0])) return tell('This board is unavailable to your account.');
+        choose(ids[0]); setJump(ids[1]);
+      } else go(area,ids[0]);
+    },
     api,
     me,
     members: space.members,
@@ -780,6 +791,8 @@ function App({ showRelease, showBuddy }) {
             <InboxPage {...shared} open={openNotice} showRelease={showRelease} />
           ) : place === 'plugins' ? (
             <Plugins showDetails={showBuddy}/>
+          ) : place === 'gmail' ? (
+            <Gmail me={me}/>
           ) : place === 'figma' ? (
             <FigmaResource {...shared} />
           ) : place === 'canvas' ? (
@@ -789,7 +802,7 @@ function App({ showRelease, showBuddy }) {
               singleNote={detached === 'notes' && !!windowParams.get('note')}
               initialScope={sharedItem ? 'shared' : detached && windowParams.get('scope')} popOut={detached ? null : popOut} />
           ) : place === 'vault' ? (
-            <Vault {...shared} />
+            <Vault {...shared} sharedId={sharedItem} />
           ) : ['docs', 'drive', 'links'].includes(place) ? (
             <Resources key={place + (sharedItem || '')} {...shared} area={place} sharedId={sharedItem} />
           ) : null}
@@ -835,6 +848,7 @@ function App({ showRelease, showBuddy }) {
           />}
         </Suspense>
       </main>
+      {reference && <ShareReference {...shared} link={reference} close={()=>setReference('')}/>}
       {profile && <Modal title="Member profile" onClose={() => setProfileId('')}>
         <div className="form-body member-profile">
           <Avatar person={profile} />
@@ -890,6 +904,7 @@ function App({ showRelease, showBuddy }) {
 }
 function Workspace() {
   const [release, show] = useState(false);
+  const [installing,setInstalling]=useState(false);
   const [available, setAvailable] = useState(''), [dismissed, dismiss] = useState('');
   const [buddy, setBuddy] = useState(false);
   const sharingPrivate = usePresentationPrivacy();
@@ -905,6 +920,7 @@ function Workspace() {
     const checkUpdate = () => nativeAction('check_update');
     const receive = e => {
       if (e.data?.kind === 'release_status') check(e.data.upgraded);
+      if (e.data?.kind === 'update_finished') setInstalling(false);
       if (e.data?.kind === 'available_update') setAvailable(e.data.version);
       if (e.data?.kind === 'workspace_reopened') { dismiss(''); checkUpdate(); }
       if (e.data?.kind === 'open_plugin_details') setBuddy(true);
@@ -917,13 +933,13 @@ function Workspace() {
     window.addEventListener('focus', checkUpdate);
     return () => { clearInterval(timer); window.removeEventListener('focus', checkUpdate); desktop.removeEventListener('message', receive); };
   }, []);
-  const prompt = available && available !== dismissed && !sharingPrivate;
+  const prompt = (installing || available && available !== dismissed) && !sharingPrivate;
   return <><App showRelease={() => show(true)} showBuddy={() => setBuddy(true)}/>
     {buddy && <Suspense fallback={null}><BuddyDetails close={() => setBuddy(false)}/></Suspense>}
-    {prompt && <Modal title="A Monexus update is ready" onClose={() => dismiss(available)}>
-      <div className="form-body"><p>Version {available} is ready to install. Save your work before Monexus restarts.</p></div>
-      <footer><Btn onClick={() => dismiss(available)}>Later</Btn><Btn kind="primary" icon={Download}
-        onClick={() => { dismiss(available); nativeAction('update',{version:available}); }}>Install update</Btn></footer>
+    {prompt && <Modal title={installing ? "Updating Monexus" : "A Monexus update is ready"} onClose={() => !installing && dismiss(available)}>
+      <div className="form-body">{installing ? <div className="stack" role="status"><progress aria-label="Update in progress"/><p>Downloading and verifying the update. Monexus will restart when it’s ready.</p></div> : <p>Version {available} is ready to install. Save your work before Monexus restarts.</p>}</div>
+      <footer><Btn disabled={installing} onClick={() => dismiss(available)}>Later</Btn><Btn kind="primary" icon={Download}
+        disabled={installing} onClick={() => { setInstalling(true); nativeAction('update',{version:available}); }}>Install update</Btn></footer>
     </Modal>}
     {release && !prompt && !sharingPrivate && <Modal className="release-dialog" title="What’s new in Monexus" subtitle={'Installed version '+releaseVersion} onClose={() => show(false)}>
     <div className="form-body release-notes">

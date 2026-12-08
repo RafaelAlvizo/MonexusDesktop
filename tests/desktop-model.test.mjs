@@ -1,3 +1,4 @@
+import { workspaceLink, parseWorkspaceLink, pathName, resolveFolderPath } from '../src/workspaceLinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { transcriptFile } from '../src/transcriptFile.mjs';
@@ -499,4 +500,15 @@ test('unnamed files can be inspected using their signatures and text encoding', 
     ['Unicode meeting notes こんにちは', 'text'],
     [new Uint8Array([0, 1, 2, 129]), 'other'],
   ]) assert.equal((await identifyPreview({}, new Blob([input]))).kind, kind);
+});
+
+test('workspace references survive renames and Explorer paths round-trip separator characters',async()=>{
+  const label='SH-001 / ready #1', ref=workspaceLink('ticket',['sh','card_1'],label);
+  assert.deepEqual(parseWorkspaceLink(ref),{area:'ticket',ids:['sh','card_1'],label});
+  assert.equal(parseWorkspaceLink('monexus://ticket/sh/#invalid'),null);
+  assert.equal(parseWorkspaceLink('monexus://vault/item#%'),null);
+  const parent={id:'folder',name:'Winter / 2026',kind:'folder'},child={id:'file',name:'50% done',kind:'file'};
+  const api={command:async(action,p)=>{assert.equal(action,'library.list');return {items:p.folder==='folder'?[child]:p.location==='roots'?[parent]:[],next:null};}};
+  assert.deepEqual(await resolveFolderPath(api,'drive','Drive\\'+pathName(parent.name)+'\\'+pathName(child.name),'Drive'),{path:[parent],item:child});
+  assert.deepEqual(await resolveFolderPath(api,'drive','..\\'+pathName(parent.name),'Drive',[parent]),{path:[parent],item:null});
 });

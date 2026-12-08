@@ -2105,3 +2105,25 @@ input::placeholder,textarea::placeholder {color:var(--dim);opacity:1;}
 .chat-media-loading>span{width:20px;height:20px;border:2px solid currentColor;border-radius:4px;animation:chat-media-turn 1.4s ease-in-out infinite}
 @keyframes chat-media-turn{50%{transform:rotate(90deg) scale(.76);opacity:.45}to{transform:rotate(180deg)}}
 @media(prefers-reduced-motion:reduce){.chat-media-loading>span{animation:none}}
+
+.ticket-share {display:flex;justify-content:flex-end;padding:0 1rem .35rem}
+.editable-description {cursor:text;border-radius:6px;padding:5px;min-height:38px}
+.editable-description:hover,.editable-description:focus-visible {background:var(--surface-hover,rgba(63,129,103,.08))}
+.ticket-results {max-height:220px;overflow:auto}.ticket-results small {padding:.5rem}
+.workspace-reference {font-weight:650;overflow-wrap:anywhere}
+.attachments.file-drop-active {outline:2px dashed #389574;outline-offset:3px}
+.launcher-tools,.launch-card .row {display:flex;gap:8px;flex-wrap:wrap}
+.launcher-tools {margin:16px 0;align-items:center}.launcher-tools .browser-search {min-width:min(270px,100%)}
+.launch-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(235px,100%),1fr));gap:12px}
+.launch-card {display:grid;gap:12px;align-content:space-between;border:1px solid var(--line,#c9d5d2);border-radius:12px;padding:15px;background:var(--paper)}
+.launch-card .resource-name {display:grid;gap:4px;text-align:left;overflow-wrap:anywhere}
+.launch-card .icon-btn[aria-pressed=true] svg {fill:currentColor;color:#ad802b}
+.preview-screen {background:#1e2c33;color:white;aspect-ratio:16/9;display:grid;place-items:center;border-radius:12px;overflow:hidden}
+.preview-screen video {width:100%;height:100%;object-fit:contain;transform:scaleX(-1)}
+.prejoin,.gmail-connect {max-width:600px;margin:1rem 0}
+@media(prefers-reduced-motion:no-preference) {
+  .launch-card,.ticket-card,.btn {transition:box-shadow .16s ease,background-color .16s ease,border-color .16s ease}
+  .launch-card:hover,.ticket-card:hover {box-shadow:0 4px 14px #162b281a}
+  .modal,.prejoin {animation:workspace-appear .16s ease-out}
+  @keyframes workspace-appear {from{opacity:.4;translate:0 4px}to{opacity:1;translate:0}}
+}

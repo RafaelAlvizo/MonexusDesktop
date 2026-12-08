@@ -59,11 +59,14 @@ export default function DescriptionField({ value = '', change, disabled, initial
     <div className="description-tools">
       {expanded && writing && formats.map(([Icon,label,prefix,suffix]) => <button type="button" key={label} aria-label={label} title={label}
         onMouseDown={e=>e.preventDefault()} onClick={()=>format(prefix,suffix)}><Icon size={15}/></button>)}
-      {expanded && !disabled && <button type="button" className="description-mode" onClick={()=>edit(!editing)}>{writing ? 'Preview' : 'Edit'}</button>}
+      {expanded && writing && <button type="button" className="description-mode" onClick={()=>edit(!editing)}>Preview</button>}
       <button type="button" aria-expanded={expanded} aria-controls={panel} onClick={()=>expand(!expanded)}>
         {expanded ? <ChevronUp size={15}/> : <ChevronDown size={15}/>} {expanded ? 'Minimize' : 'Expand'}</button>
     </div>
-    {expanded && <div id={panel}>{writing ? <textarea ref={area} rows={2} maxLength={maxLength} value={value}
+    {expanded && <div id={panel} className={!disabled && !writing ? 'editable-description' : undefined}
+      role={!disabled && !writing ? 'button' : undefined} tabIndex={!disabled && !writing ? 0 : undefined}
+      onClick={e => { if (!disabled && !writing && !e.target.closest('a')) edit(true); }}
+      onKeyDown={e => { if (!disabled && !writing && e.target===e.currentTarget && ['Enter',' '].includes(e.key)) { e.preventDefault(); edit(true); } }}>{writing ? <textarea autoFocus={!initiallyEditing} ref={area} rows={2} maxLength={maxLength} value={value}
       aria-label={labelId ? undefined : name} aria-labelledby={labelId} onPaste={paste} onChange={e=>change(e.target.value)}/>
       : value ? <DescriptionText value={value}/> : <small className="muted">No description yet.</small>}</div>}
   </div>;
