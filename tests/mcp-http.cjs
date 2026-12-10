@@ -64,6 +64,37 @@ async function call(token, name, args) {
   assert.equal(res.status, 200, name + ' HTTP ' + res.status);
   return (await res.json()).result;
 }
+async function verifyRecurringMeetings({t,m,member,use,denied}) {
+  const start = Date.now()+3*86400000, weekday = new Date(start).getUTCDay();
+  const recurrence = {days:[weekday],timeZone:'UTC'};
+  const series = await use(t,'create_meeting',{title:'Weekly sync',start,duration:45,recurrence,invited:[member]});
+  const occurrences = async token => (await use(token,'list_meetings',{limit:100})).items
+    .filter(r=>r.seriesId === series.id && !r.ended).sort((a,b)=>a.start-b.start);
+  const originalOccurrences = await occurrences(m);
+  assert.equal(originalOccurrences.length,5);
+  assert.deepEqual(originalOccurrences[0],series);
+  assert.deepEqual((await use(m,'get_meeting',{id:series.id})).recurrence,recurrence);
+  const nextOccurrence=originalOccurrences[1];
+  await denied(m,'update_meeting',{id:nextOccurrence.id,rev:0,following:true,title:'Guest edit'});
+  const edit=await use(t,'update_meeting',{id:nextOccurrence.id,rev:0,following:true,title:'Updated sync',
+    start:nextOccurrence.start+60000,invited:[],recurrence:{days:[weekday,(weekday+1)%7],timeZone:'UTC'}});
+  assert.equal(edit.duration,45);
+  assert.deepEqual((await occurrences(m)).map(r=>r.id),[series.id]);
+  await denied(m,'get_meeting',{id:nextOccurrence.id});
+  assert((await occurrences(t)).slice(1).every(r=>r.title==='Updated sync' && r.duration===45));
+  await denied(t,'cancel_meeting',{id:nextOccurrence.id,rev:0,following:true});
+  await use(t,'cancel_meeting',{id:nextOccurrence.id,rev:edit.rev,following:true});
+  assert.deepEqual((await occurrences(t)).map(r=>r.id),[series.id]);
+  assert.equal((await fs.doc('meetingSeries/'+series.id).get()).data().renewAfter,null);
+  const rolling = await use(t,'create_meeting',{title:'Roll forward',start,duration:null,recurrence});
+  const due = (await fs.doc('meetingSeries/'+rolling.id).get()).data().renewAfter;
+  const {renewMeetingSeries} = await import('../functions/meetingSeries.mjs');
+  await Promise.all([renewMeetingSeries(due),renewMeetingSeries(due)]);
+  const extended = (await fs.collection('meetings').where('seriesId','==',rolling.id).get()).docs.map(d=>d.data());
+  assert.equal(extended.length,8);
+  assert.equal(new Set(extended.map(r=>r.start)).size,8);
+  assert(extended.every(r=>r.end===null));
+}
 async function verifyTicketAndPasswordChanges({owner,member,outside,t,m,o,use,denied}) {
   const {boardTemplate} = await import('../functions/core/model.mjs');
   const orderBoard = 'ordered_' + Date.now();
@@ -429,6 +460,8 @@ async function check() {
     );
     await denied(o, 'get_attachment', { id });
   }
+  await assert.rejects(command(owner,'channel.clear',{channel,confirm:channel}),/retained/);
+  assert((await use(t,'read_messages',{channel})).items.some(m=>m.id===key));
   await denied(t, 'delete_message', { channel, id: key, rev: 0 });
   await use(t, 'delete_message', { channel, id: key, rev: 1 });
   const room = await use(t, 'create_meeting', {
@@ -497,6 +530,22 @@ async function check() {
   assert.ok(
     (await use(t, 'cancel_meeting', { id: room.id, rev: shifted.rev })).cancelled,
   );
+  const preserved={photo:'fixture-photo',groups:['release-test']};
+  await fs.doc('members/'+member).update(preserved);
+  const access={email:member+'@test.invalid',role:'member',accessOnly:true};
+  const memberRev=(await fs.doc('members/'+member).get()).get('rev') || 0;
+  await use(t,'set_member_access',{...access,active:false,rev:memberRev});
+  await assert.rejects(command(member,'channel.list'));
+  const rawChat='http://127.0.0.1:9000/messages/'+channel+'.json?ns=demo-monexus-default-rtdb&auth='+issued[member];
+  assert(!(await fetch(rawChat)).ok);
+  await denied(m,'list_conversations',{});
+  await denied(t,'set_member_access',{...access,active:true,rev:memberRev});
+  await use(t,'set_member_access',{...access,active:true,rev:memberRev+1});
+  assert((await fetch(rawChat)).ok);
+  const restored=(await fs.doc('members/'+member).get()).data();
+  assert.equal(restored.photo,preserved.photo);assert.deepEqual(restored.groups,preserved.groups);
+  assert((await use(m,'list_conversations')).items.some(c=>c.id===channel));
+  await verifyRecurringMeetings({t,m,member,use,denied});
   const day = '2025-01-01';
   await command(member, 'eod.save', { day, body: 'EOD fixture', rev: 0 });
   assert.ok(

@@ -6,7 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Phone,
-  Clock3, Video,
+  Clock3, Video, VideoOff, Mic, MicOff, Repeat2,
 } from 'lucide-react';
 import {
   Btn,
@@ -28,6 +28,8 @@ import { TranscriptArchive } from './Transcriptions.jsx';
 import { getMeetingRingtone, ringtoneVolume, meetingSoundEnabled, ringMeeting } from '../meetingAudio.mjs';
 import { meetingPreference, rememberMeetingPreference } from '../meetingPreferences.mjs';
 
+import { localClock, wallInstant } from '../../functions/core/recurrence.mjs';
+const weekdayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const minute = 60000,
   dayKey = (d) =>
     [
@@ -37,12 +39,6 @@ const minute = 60000,
     ].join('-');
 const clock = (at) =>
   new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const localInput = (d) =>
-  dayKey(d) +
-  'T' +
-  String(d.getHours()).padStart(2, '0') +
-  ':' +
-  String(d.getMinutes()).padStart(2, '0');
 function Plan({ api, me, members, context, close, created }) {
   const meeting = context.meeting, channel = context.ch,
     instant = context.mode === 'now';
@@ -55,6 +51,9 @@ function Plan({ api, me, members, context, close, created }) {
     first.setFullYear(y, m - 1, d);
     first.setHours(9, 0, 0, 0);
   }
+  const zone = meeting?.recurrence?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const localDateTime = at => new Date(localClock(zone)(at)).toISOString().slice(0,16);
+  const [days,setDays] = useState(meeting?.recurrence?.days || []);
   const [title, setTitle] = useState(
       meeting?.title ?? (channel
         ? channel.kind === 'direct'
@@ -62,7 +61,7 @@ function Plan({ api, me, members, context, close, created }) {
           : channel.name + ' meeting'
         : instant ? me.name + '’s meeting' : ''),
     ),
-    [start, setStart] = useState(localInput(first)),
+    [start, setStart] = useState(localDateTime(first.getTime())),
     [duration, length] = useState(() => meeting ? originalDuration : meetingPreference(me.id, durationKey, instant ? '' : '60')),
     [auto, admission] = useState(() => meeting ? meeting.auto : meetingPreference(me.id, 'autoAdmit', true)),
     [invited, invite] = useState(() => meeting?.invited.filter(uid => uid !== me.id) || []),
@@ -110,7 +109,8 @@ function Plan({ api, me, members, context, close, created }) {
             try {
               const fields = { title, duration: duration === '' ? null : Number(duration),
                 invited, roleIds, channels, auto,
-                start: meeting && start === localInput(new Date(meeting.start)) ? meeting.start : new Date(start).getTime() };
+                ...(!instant && {recurrence:days.length ? {days,timeZone:zone} : null, following:!!meeting?.seriesId}),
+                start: meeting && start === localDateTime(meeting.start) ? meeting.start : wallInstant(localClock(zone),Date.parse(start+':00Z')) };
               const room = meeting
                 ? await api.command('meeting.update', { ...fields, id: meeting.id, rev: meeting.rev || 0, upcomingOnly: true })
                 : await api.command('meeting.create', { ...fields, id: key.current, channel: channel?.id || '', instant });
@@ -172,6 +172,11 @@ function Plan({ api, me, members, context, close, created }) {
               </select>
             </Label>
           </div>
+          {!instant && <fieldset className="repeat-days"><legend><Repeat2 size={16}/> Repeat on</legend>
+            <div>{[1,2,3,4,5,6,0].map(n => <button type="button" key={n} aria-label={weekdayNames[n]}
+              aria-pressed={days.includes(n)} onClick={() => setDays(ds => ds.includes(n) ? ds.filter(v => v !== n) : [...ds,n])}>{weekdayNames[n].slice(0,3)}</button>)}</div>
+            <small>{days.length ? 'Every week' : 'One-time meeting'} · {zone}{meeting?.seriesId ? ' · Changes apply to this and later meetings.' : ''}</small>
+          </fieldset>}
           <section className="guest-section">
             <h3>Guests <small>(optional)</small></h3>
             {channel && (
@@ -319,7 +324,8 @@ function Month({ day, select, rooms }) {
     </aside>
   );
 }
-function Prejoin({uid,busy,join}) {
+function Prejoin({person,busy,join}) {
+  const uid = person.id;
   const [camera,setCamera] = useState(false), [mic,setMic] = useState(false), [error,fail] = useState('');
   const [ready,setReady] = useState(false), preview = useRef(null);
   useEffect(() => {
@@ -333,9 +339,10 @@ function Prejoin({uid,busy,join}) {
     return ()=>{live=false; stream?.getTracks().forEach(t=>t.stop());};
   },[uid,camera]);
   return <div className="prejoin panel stack">
-    <div className="preview-screen">{camera ? <video ref={preview} muted autoPlay playsInline/> : <span>Camera is off</span>}</div>
-    <div className="row wrap"><Btn aria-pressed={camera} disabled={busy} onClick={()=>{setReady(false);fail('');setCamera(!camera);}}>{camera?'Turn camera off':'Preview camera'}</Btn>
-    <Btn aria-pressed={mic} disabled={busy} onClick={()=>setMic(!mic)}>{mic?'Mute microphone':'Unmute microphone'}</Btn></div>
+    <div className="preview-screen">{camera ? <video ref={preview} muted autoPlay playsInline/> : <div className="preview-person"><Avatar person={person}/><strong>{person.name}</strong></div>}
+      <div className="preview-controls"><Btn icon={camera ? Video : VideoOff} aria-pressed={camera} disabled={busy} onClick={()=>{setReady(false);fail('');setCamera(!camera);}}>{camera?'Camera on':'Camera off'}</Btn>
+      <Btn icon={mic ? Mic : MicOff} aria-pressed={mic} disabled={busy} onClick={()=>setMic(!mic)}>{mic?'Mic on':'Mic off'}</Btn></div>
+    </div>
     <small>{mic?'Your microphone will be on when you join.':'You will join muted.'}</small><ErrorText error={error}/>
     <Btn kind="primary" disabled={busy || (camera && !ready)} onClick={()=>join({camera,mic})}>{busy?'Joining…':'Join meeting'}</Btn></div>;
 }
@@ -350,7 +357,7 @@ export default function Meetings({
   request,
   reminders = true, receiver = false,
   callRoom = '',
-  onAttendance, onPlan,
+  onAttendance, onPlan, agendaSlot, openCalendar,
 }) {
   const [rooms, setRooms] = useState([]),
     [now, setNow] = useState(Date.now()),
@@ -526,9 +533,23 @@ export default function Meetings({
   );
   return (
     <>
+      {agendaSlot && createPortal(<>
+        <header className="agenda-clock"><time>{clock(now)}</time><span>{new Date(now).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})}</span></header>
+        <div className="section-line"><h2>Scheduled meetings</h2><IconButton icon={CalendarPlus} label="Schedule a meeting" onClick={() => setPlan({mode:'schedule'})}/></div>
+        {error && <ErrorText error={error}/>}
+        {rooms.filter(m => !m.instant && !m.ended && m.start >= now).map(m => <button className="agenda-card" key={m.id}
+          onClick={() => {
+            if (m.host === me.id) setPlan({meeting:m});
+            else { select(dayKey(new Date(m.start))); openCalendar?.(); }
+          }}>
+          <time>{new Date(m.start).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})} · {clock(m.start)}</time>
+          <strong>{m.title}</strong><small>{m.recurrence && <Repeat2 size={13}/>} {members.find(p=>p.id===m.host)?.name}</small>
+        </button>)}
+        {roomListReady && !rooms.some(m => !m.instant && !m.ended && m.start >= now) && <p className="muted">No upcoming meetings.</p>}
+      </>,agendaSlot)}
       {callRoom && !call && <section className="page">
         <h1>{target?.title || 'Meeting'}</h1>
-        {target && !meetingEnded(target,now) ? <Prejoin key={target.id} uid={me.id} busy={job.busy}
+        {target && !meetingEnded(target,now) ? <Prejoin key={target.id} person={me} busy={job.busy}
           join={devices => job.run(()=>join(target,devices))}/> : <p role="status">{error || (roomListReady ? 'This meeting is unavailable.' : 'Opening meeting…')}</p>}
         {joinMessage && <p role="status">{joinMessage}</p>}
         <ErrorText error={job.error}/>
@@ -590,7 +611,7 @@ export default function Meetings({
                           month: 'short',
                           day: 'numeric',
                         }) + ' · '}
-                      {clock(m.start)} {m.end == null ? '· No time limit' : '– ' + clock(m.end)}
+                      {m.recurrence && <Repeat2 size={13} aria-label="Repeating meeting"/>} {clock(m.start)} {m.end == null ? '· No time limit' : '– ' + clock(m.end)}
                     </small>
                     <h3>{m.title}</h3>
                     <small>
@@ -642,12 +663,12 @@ export default function Meetings({
         />
       )}
       {deleting && <Modal title="Delete meeting?" onClose={() => !job.busy && setDeleting(null)}>
-        <div className="form-body"><p>Remove “{deleting.title}” from everyone’s upcoming meetings?</p>
+        <div className="form-body"><p>Remove “{deleting.title}” {deleting.seriesId ? 'and its later occurrences ' : ''}from everyone’s upcoming meetings?</p>
           <ErrorText error={job.error}/></div>
         <footer>
           <Btn disabled={job.busy} onClick={() => setDeleting(null)}>Keep meeting</Btn>
           <Btn kind="danger" disabled={job.busy} onClick={() => job.run(async () => {
-            await api.command('meeting.cancel', { id:deleting.id, rev:deleting.rev || 0, upcomingOnly:true });
+            await api.command('meeting.cancel', { id:deleting.id, rev:deleting.rev || 0, upcomingOnly:true, following:!!deleting.seriesId });
             setDeleting(null); tell('Meeting deleted.');
           })}>Delete meeting</Btn>
         </footer>

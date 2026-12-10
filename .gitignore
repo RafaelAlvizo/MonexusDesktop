@@ -33,6 +33,7 @@
 !/functions/core/
 !/functions/core/model.mjs
 !/functions/core/chat.mjs
+!/functions/core/recurrence.mjs
 !/tools/
 !/tools/build-windows.ps1
 !/tools/prepare-speech.mjs

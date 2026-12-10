@@ -321,7 +321,10 @@ internal class WorkspaceWindow : Form {
             bool minimized=WindowState==FormWindowState.Minimized;
             if (!receiver && wasMinimized && !minimized) NotifyWorkspaceOpened();
             wasMinimized=minimized;
+            PublishWindowState();
+
         };
+        VisibleChanged+=delegate { PublishWindowState(); };
         Shown+=StartWebView;
         quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, InstallPaths.QuitEvent(receiver ? "Monexus.Invites" : "Monexus"));
         quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, (o,t) => {
@@ -370,6 +373,10 @@ internal class WorkspaceWindow : Form {
     void OpenWorkspace() {
         RestoreWorkspace();
         NotifyWorkspaceOpened();
+    }
+    void PublishWindowState() {
+        if (view != null && view.CoreWebView2 != null) view.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(
+            new {kind="window_state",visible=Visible,minimized=WindowState==FormWindowState.Minimized,maximized=WindowState==FormWindowState.Maximized}));
     }
     void NotifyWorkspaceOpened() {
         if (view != null && view.CoreWebView2 != null) view.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"workspace_reopened\"}");
@@ -729,7 +736,7 @@ internal class WorkspaceWindow : Form {
                     if(command=="minimize")WindowState=FormWindowState.Minimized;
                     if(command=="tray")Hide();
                     if(command=="restore")RestoreWorkspace();
-                    if(command=="window_state")core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="window_state",visible=Visible,minimized=WindowState==FormWindowState.Minimized}));
+                    if(command=="window_state")core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="window_state",visible=Visible,minimized=WindowState==FormWindowState.Minimized,maximized=WindowState==FormWindowState.Maximized}));
                     if(command=="notifications_ready"){
                         var account=Convert.ToString(msg["account"]);
                         if(account!=notificationAccount) foreach(var card in messages.ToArray()) card.Close();

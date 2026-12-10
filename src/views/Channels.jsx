@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   ChevronRight,
-  MessagesSquare,
+  MessagesSquare, PanelLeftClose, PanelRightOpen,
   Eye,
   EyeOff,
   ExternalLink,
@@ -225,6 +225,10 @@ function ReplyQuote({api,channel,id,known,members,onOpen}) {
     <strong>{members.find(p=>p.id===original?.by)?.name || 'Reply'}</strong> {loaded.loading && !original ? 'Loading message…' : replySummary(original).slice(0,180)}</button>;
 }
 const previews = new WeakMap();
+function mergeHistory(previous, incoming) {
+  return [...new Map([...previous, ...incoming].map(row => [row.id, row])).values()]
+    .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
 function recentMessages(api) {
   if (!previews.has(api)) previews.set(api, new Map());
   return previews.get(api);
@@ -255,7 +259,7 @@ function Feed({
     [clock, tick] = useState(Date.now),
     typingWriter = useRef(null), clockOffset = useRef(0),
     [older, setOlder] = useState([]),
-    [end, setEnd] = useState(false),
+    [end, setEnd] = useState(false), historyGaps = useRef([]),
     [body, text] = useState(initialDraft?.body || ''),
     [formats, setFormats] = useState(initialDraft?.formats || []),
     [formatOpen, showFormat] = useState(!!initialDraft?.formats?.length),
@@ -271,7 +275,6 @@ function Feed({
     [reply, to] = useState(null),
     [files, setFiles] = useState([]),
     [editing, setEditing] = useState(null),
-    [clearing, setClearing] = useState(false),
     [deleting, confirmDelete] = useState(null),
     [media, showMedia] = useState(''),
     [forwarding, setForwarding] = useState(null),
@@ -446,6 +449,16 @@ function Feed({
         setLiveHistory(live);
         if (!pinned) {
           const cache = recentMessages(api);
+          const first = rows[0];
+          if (first) {
+            const previous = cache.get(ch.id) || [];
+            const last = previous.at(-1);
+            if (last && rows.length >= 50 && (last.at < first.at || (last.at === first.at && last.id < first.id))) {
+              historyGaps.current.push({before:first,after:last});
+            }
+            const displaced = previous.filter(m => m.at < first.at || (m.at === first.at && m.id < first.id));
+            if (displaced.length) setOlder(previous => mergeHistory(previous, displaced));
+          }
           cache.delete(ch.id);
           cache.set(ch.id, rows);
           if (cache.size > 20) cache.delete(cache.keys().next().value);
@@ -453,11 +466,11 @@ function Feed({
         setRecent(rows);
       },
       (e) => {
-        if (String(e?.code || e?.message).toLowerCase().includes('permission')) refreshChannels();
-        recentMessages(api).delete(ch.id);
-        setRecent([]);
-        setOlder([]);
-        setOpenedPost(null);
+        if (String(e?.code || e?.message).toLowerCase().includes('permission')) {
+          refreshChannels();
+          recentMessages(api).delete(ch.id);
+          setRecent([]); setOlder([]); setOpenedPost(null); historyGaps.current = [];
+        }
         setLiveHistory(false);
         setHistoryState(e?.message || 'Could not load messages.');
       },
@@ -465,27 +478,22 @@ function Feed({
     );
   }, [api, ch.id, pinned, pinLimit, historyAttempt]);
   const olderIds = older.map((m) => m.id).join(',');
+  const historySubscriptions = useRef(new Map());
+  useEffect(() => () => {
+    for (const unsubscribe of historySubscriptions.current.values()) unsubscribe();
+    historySubscriptions.current.clear();
+  }, [api,ch.id]);
   useEffect(() => {
-    if (!olderIds || !liveHistory) return;
-    const offs = olderIds.split(',').map((id) =>
-      api.watchMessage(
-        ch.id,
-        id,
-        (message) => {
-          setOlder((xs) =>
-            message
-              ? xs.map((x) => (x.id === id ? message : x))
-              : xs.filter((x) => x.id !== id),
-          );
-        },
-        (e) => {
-          setOlder([]);
-          tell(e);
-        },
-      ),
-    );
-    return () => offs.forEach((off) => off());
-  }, [api, ch.id, olderIds, liveHistory]);
+    const ids = new Set(olderIds && liveHistory && !pinned ? olderIds.split(',') : []);
+    const active = historySubscriptions.current;
+    for (const [id,unsubscribe] of active) if (!ids.has(id)) { unsubscribe(); active.delete(id); }
+    for (const id of ids) if (!active.has(id)) active.set(id,api.watchMessage(ch.id,id,
+      message => setOlder(xs => message ? xs.map(x => x.id === id ? {...message,id} : x) : xs.filter(x => x.id !== id)),
+      error => {
+        if (String(error.code || error.message).toLowerCase().includes('permission')) { setOlder([]); refreshChannels(); }
+        tell(error);
+      }));
+  }, [api,ch.id,olderIds,liveHistory,pinned]);
   const inboxPost = !pinned && historyState === 'ready' && openedPost && openedPost.id === inboxMessage?.id ? [openedPost] : [];
   const confirmed = new Map([...inboxPost, ...(pinned ? [] : older), ...recent].map(m => [m.id, m]));
   useEffect(() => { reactionQueue.observe(confirmed); }, [recent, older, openedPost, pinned, reactionQueue]);
@@ -728,13 +736,6 @@ function Feed({
             label="Schedule a meeting"
             onClick={() => meeting(ch, 'schedule')}
           />
-          {isAdmin(me) && (
-            <IconButton
-              icon={Trash2}
-              label="Clear chat"
-              onClick={() => setClearing(true)}
-            />
-          )}
           {configure && (
             <IconButton
               icon={Settings2}
@@ -756,18 +757,24 @@ function Feed({
           Load more pinned posts
         </Btn>
       )}
-      {!pinned && (recent.length >= 50 || older.length > 0) && !end && (
+      {!pinned && (recent.length >= 50 || older.length > 0) && (!end || historyGaps.current.length > 0) && (
         <Btn
+          disabled={job.busy}
           onClick={() =>
             job.run(async () => {
-              const first = older[0] || recent[0],
+              const gap = historyGaps.current.at(-1);
+              const first = gap?.before || older[0] || recent[0],
                 p = await api.command('channel.older', {
                   channel: ch.id,
                   id: first.id,
                   at: first.at,
                 });
-              setOlder([...p, ...older]);
-              setEnd(p.length < 50);
+              setOlder(previous => mergeHistory(p, previous));
+              if (gap) {
+                if (p.length < 50 || p[0].at < gap.after.at || (p[0].at === gap.after.at && p[0].id <= gap.after.id))
+                  historyGaps.current = historyGaps.current.filter(g => g !== gap);
+                else gap.before = p[0];
+              } else setEnd(p.length < 50);
             })
           }
         >
@@ -782,6 +789,8 @@ function Feed({
         }}
       >
         <div className="feed-history">
+        {all.length > 0 && !['ready','loading'].includes(historyState) && <div role="status"><ErrorText error={historyState}/>
+          <Btn onClick={() => retryHistory(n => n + 1)}>Retry messages</Btn></div>}
         {messageRows}
         {!all.some((m) => !pinned || m.pinned) && (
           historyState === 'ready' ? <Empty>{pinned ? 'No pinned posts.' : 'No messages yet.'}</Empty>
@@ -1039,40 +1048,6 @@ function Feed({
           </footer>
         </Modal>
       )}
-      {clearing && (
-        <Modal
-          title="Clear this chat for everyone?"
-          subtitle={ch.name}
-          onClose={() => setClearing(false)}
-        >
-          <div className="form-body">
-            All messages, pins and chat attachments will disappear from this
-            conversation. This cannot be undone.
-            <ErrorText error={job.error} />
-          </div>
-          <footer>
-            <Btn onClick={() => setClearing(false)}>Keep messages</Btn>
-            <Btn
-              kind="danger"
-              disabled={job.busy}
-              onClick={() =>
-                job.run(async () => {
-                  await api.command('channel.clear', {
-                    channel: ch.id,
-                    confirm: ch.id,
-                  });
-                  setOlder([]);
-                  setEnd(false);
-                  to(null);
-                  setClearing(false);
-                })
-              }
-            >
-              Clear chat
-            </Btn>
-          </footer>
-        </Modal>
-      )}
       {deleting && (
         <Modal
           title="Delete this message for everyone?"
@@ -1117,7 +1092,7 @@ export default function Channels({
   members,
   selected,
   inboxMessage,
-  showing,
+  showing, rail, moveChats, separateChats,
   onSelect,
   onProfile,
   popOut,
@@ -1287,7 +1262,6 @@ export default function Channels({
   useEffect(() => {
     if (showing) expand(true);
   }, [showing]);
-  const rail = document.getElementById('conversation-navigation');
   const visibility = useJob();
   const badges = [
     ...members.filter(p => p.active && unreadPeers.has(p.id)).map(p => ['Direct messages',p.id]),
@@ -1409,9 +1383,11 @@ export default function Channels({
                 }}
               >
                 <MessagesSquare />
-                Channels{expanded ? <ChevronDown /> : <ChevronRight />}
+                Chats &amp; channels{expanded ? <ChevronDown /> : <ChevronRight />}
                 {badges.length > 0 && <small className="unread-count" aria-label={badges.length + ' unread conversations'}>{badges.length}</small>}
               </button>
+              {moveChats && <IconButton icon={separateChats ? PanelLeftClose : PanelRightOpen}
+                label={separateChats ? 'Move chats to navigation' : 'Show chats in a separate panel'} onClick={moveChats}/>}
               {isAdmin(me) && (
                 <IconButton
                   icon={Plus}

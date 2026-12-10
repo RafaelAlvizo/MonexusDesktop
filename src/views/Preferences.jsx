@@ -174,13 +174,16 @@ export default function Preferences({
                 value={p.palette || 'forest'}
                 onChange={(e) => patch({ palette: e.target.value })}
               >
-                {['forest', 'ocean', 'plum', 'slate'].map((color) => (
+                {['forest', 'ocean', 'plum', 'slate','pro'].map((color) => (
                   <option key={color} value={color}>
-                    {color[0].toUpperCase() + color.slice(1)}
+                    {color === 'pro' ? 'Pro color' : color[0].toUpperCase() + color.slice(1)}
                   </option>
                 ))}
               </select>
             </Label>
+            <Label name="Meeting theme"><select value={p.meetingTheme || 'app'} onChange={e => patch({meetingTheme:e.target.value})}>
+              <option value="app">Match workspace</option><option value="light">Light</option><option value="dark">Dark</option>
+            </select></Label>
             <Label name="Theme">
               <select
                 value={p.theme}

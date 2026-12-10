@@ -79,8 +79,9 @@ function Member({ api, me, initial, onClose, saved }) {
           </select>
         </Label>
         <Check checked={active} onChange={(e) => enable(e.target.checked)}>
-          Workspace access enabled
+          Allow workspace access
         </Check>
+        <small>Pausing access blocks chats, meetings, boards and resources. Their profile and permissions stay saved for when you restore access.</small>
         <ErrorText error={job.error} />
       </div>
       {initial && confirm && <p className="form-body" role="alert">Remove {initial.name} from the workspace? They will lose access immediately. Their past messages and tickets stay in the workspace.</p>}
@@ -94,7 +95,7 @@ function Member({ api, me, initial, onClose, saved }) {
           disabled={job.busy || confirm}
           onClick={() =>
             job.run(async () => {
-              await api.command('member.save', { email, active, role });
+              await api.command('member.save', { email, active, role, ...(initial && {rev:initial.rev || 0}) });
               saved();
             })
           }
@@ -223,6 +224,7 @@ export default function Admin({ api, me, members, tell, contributions, onProfile
   const [tab, set] = useState('Members'),
     [edit, choose] = useState(undefined),
     [resetMember, setResetMember] = useState(null),
+    [accessMember, setAccessMember] = useState(null), accessJob = useJob(),
     loaded = useLoad(
       () =>
         tab === 'GitHub'
@@ -268,8 +270,10 @@ export default function Admin({ api, me, members, tell, contributions, onProfile
                 <small>{m.email}</small>
               </button>
               <span className="chip neutral">
-                {m.active ? m.role : 'Disabled'}
+                {m.active ? m.role : 'Access paused'}
               </span>
+              {m.id !== me.id && m.role !== 'owner' && <Btn onClick={() => { accessJob.setError(''); setAccessMember(m); }}>
+                {m.active ? 'Pause access' : 'Restore access'}</Btn>}
               {m.id !== me.id &&
                 m.role !== 'owner' &&
                 (me.role === 'owner' || m.role === 'member') && (
@@ -305,6 +309,15 @@ export default function Admin({ api, me, members, tell, contributions, onProfile
           }}
         />
       )}
+      {accessMember && <Modal title={accessMember.active ? 'Pause workspace access?' : 'Restore workspace access?'} subtitle={accessMember.name}
+        onClose={() => !accessJob.busy && setAccessMember(null)}>
+        <div className="form-body"><p>{accessMember.active ? 'This person will lose access to workspace content, including chats and boards. Their profile, messages and permissions will be kept.' : 'This person can sign in again with their saved roles and permissions.'}</p><ErrorText error={accessJob.error}/></div>
+        <footer><Btn disabled={accessJob.busy} onClick={() => setAccessMember(null)}>Cancel</Btn>
+        <Btn kind="primary" disabled={accessJob.busy} onClick={() => accessJob.run(async () => {
+          await api.command('member.save',{email:accessMember.email,active:!accessMember.active,role:accessMember.role,rev:accessMember.rev || 0,accessOnly:true});
+          tell(accessMember.active ? 'Workspace access paused.' : 'Workspace access restored.'); setAccessMember(null);
+        })}>{accessMember.active ? 'Pause access' : 'Restore access'}</Btn></footer>
+      </Modal>}
       {resetMember && <MemberPassword api={api} member={resetMember} close={() => setResetMember(null)}
         saved={() => { setResetMember(null); tell('Password set for ' + resetMember.email + '.'); }} />}
     </div>

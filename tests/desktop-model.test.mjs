@@ -512,3 +512,17 @@ test('workspace references survive renames and Explorer paths round-trip separat
   assert.deepEqual(await resolveFolderPath(api,'drive','Drive\\'+pathName(parent.name)+'\\'+pathName(child.name),'Drive'),{path:[parent],item:child});
   assert.deepEqual(await resolveFolderPath(api,'drive','..\\'+pathName(parent.name),'Drive',[parent]),{path:[parent],item:null});
 });
+
+test('recurring weekdays stay at local time across daylight saving and omit weekends', async () => {
+  const { repeatRule,repeatStarts } = await import('../functions/core/recurrence.mjs');
+  const start=Date.parse('2027-03-12T11:30:00Z'), zone='America/New_York';
+  const recurrence=repeatRule({days:[1,2,3,4,5],timeZone:zone},start,false);
+  assert.deepEqual(repeatStarts({start,recurrence},start,start+4*86400000).map(t=>new Date(t).toISOString()),[
+    '2027-03-15T10:30:00.000Z','2027-03-16T10:30:00.000Z']);
+  assert.throws(()=>repeatRule({days:[2],timeZone:zone},start,false));
+  assert.throws(()=>repeatRule(recurrence,start,true));
+  assert.throws(()=>repeatRule({days:[5],timeZone:'Nowhere'},start,false));
+  const spring=Date.parse('2027-03-07T07:30:00Z'),fall=Date.parse('2027-10-31T05:30:00Z');
+  for(const [anchor,expected] of [[spring,'2027-03-14T07:30:00.000Z'],[fall,'2027-11-07T05:30:00.000Z']])
+    assert.equal(new Date(repeatStarts({start:anchor,recurrence:{days:[0],timeZone:zone}},anchor,anchor+8*86400000)[0]).toISOString(),expected);
+});

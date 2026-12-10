@@ -1,6 +1,6 @@
 {
   "name": "Monexus Workspace",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "transport": "streamable-http",
   "endpoint": "https://us-central1-monexus-main-db.cloudfunctions.net/assistantMcp",
   "authentication": "Bearer personal access token",
@@ -64,7 +64,6 @@
     "channel.react": "chat.write",
     "channel.pin": "chat.write",
     "channel.vote": "chat.write",
-    "channel.clear": "chat.write",
     "meeting.create": "meetings.write",
     "meeting.update": "meetings.write",
     "meeting.cancel": "meetings.write",
@@ -372,7 +371,6 @@
               "channel.react",
               "channel.pin",
               "channel.vote",
-              "channel.clear",
               "meeting.create",
               "meeting.update",
               "meeting.cancel",
@@ -579,6 +577,14 @@
         "properties": {
           "email": {
             "type": "string"
+          },
+          "accessOnly": {
+            "type": "boolean"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
           },
           "active": {
             "type": "boolean"
@@ -1582,6 +1588,36 @@
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$"
           },
+          "recurrence": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Repeat on these weekdays in the organizer time zone, starting on the first meeting date. Sunday is 0. Pass null to stop repeating.",
+            "additionalProperties": false,
+            "required": [
+              "days",
+              "timeZone"
+            ],
+            "properties": {
+              "days": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "minItems": 1,
+                "maxItems": 7,
+                "uniqueItems": true
+              },
+              "timeZone": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
+          },
           "title": {
             "type": "string",
             "minLength": 1,
@@ -1656,7 +1692,7 @@
     },
     {
       "name": "update_meeting",
-      "description": "Update a meeting you host. Omitted fields are preserved. Before it starts, invited replaces the guest list; channels and roleIds add members to it.",
+      "description": "Update a meeting you host. Omitted fields are preserved. Set following to edit this and later occurrences. Changing recurrence also updates later occurrences. Before it starts, invited replaces the guest list; channels and roleIds add members to it.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1675,6 +1711,39 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647
+          },
+          "following": {
+            "type": "boolean"
+          },
+          "recurrence": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Repeat on these weekdays in the organizer time zone, starting on the first meeting date. Sunday is 0. Pass null to stop repeating.",
+            "additionalProperties": false,
+            "required": [
+              "days",
+              "timeZone"
+            ],
+            "properties": {
+              "days": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "minItems": 1,
+                "maxItems": 7,
+                "uniqueItems": true
+              },
+              "timeZone": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
           },
           "title": {
             "type": "string",
@@ -1747,7 +1816,7 @@
     },
     {
       "name": "cancel_meeting",
-      "description": "Cancel a meeting you host at its current revision.",
+      "description": "Cancel a meeting you host. Set following to cancel this and later occurrences.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1766,6 +1835,9 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483647
+          },
+          "following": {
+            "type": "boolean"
           }
         }
       },

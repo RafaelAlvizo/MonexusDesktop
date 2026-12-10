@@ -20,7 +20,7 @@ import {
   Settings2,
   ChevronRight,
   Plus,
-  PanelLeftClose,
+  PanelLeftClose, PanelLeftOpen,
   Menu,
   LogIn,
   ChevronDown,
@@ -219,6 +219,36 @@ function App({ showRelease, showBuddy }) {
     [newBoard, newBoardSet] = useState(0),
     [channelId, setChannelId] = useState(''),
     [inboxMessage, setInboxMessage] = useState(null);
+  const [compact,setCompact] = useState(true), [chatsInNav,setChatsInNav] = useState(false);
+  const [chatSlot,setChatSlot] = useState(null), [agendaSlot,setAgendaSlot] = useState(null);
+  const [maximized,setMaximized] = useState(false), [narrow,setNarrow] = useState(() => innerWidth <= 760);
+  useLayoutEffect(() => {
+    if (!api) return;
+    setCompact(localStorage.getItem('monexus.compact.'+api.uid) !== 'false');
+    setChatsInNav(localStorage.getItem('monexus.chatsInNav.'+api.uid) === 'true');
+  },[api]);
+  function railSize(value) {
+    setCompact(value);
+    localStorage.setItem('monexus.compact.'+api.uid,String(value));
+  }
+  function moveChats() {
+    setChatsInNav(!chatsInNav);
+    localStorage.setItem('monexus.chatsInNav.'+api.uid,String(!chatsInNav));
+    if (!chatsInNav) railSize(false);
+  }
+  useEffect(() => {
+    if (detached) return;
+    const resize = () => {
+      setNarrow(innerWidth <= 760);
+      if (!desktop) setMaximized(outerWidth >= screen.availWidth-8 && outerHeight >= screen.availHeight-8);
+    };
+    const nativeState = e => { if (e.data?.kind === 'window_state') setMaximized(e.data.maximized && e.data.visible); };
+    desktop?.addEventListener('message',nativeState);
+    nativeAction('window_state'); resize();
+    window.addEventListener('resize',resize);
+    return () => { window.removeEventListener('resize',resize); desktop?.removeEventListener('message',nativeState); };
+  },[]);
+  const separateChats = !narrow && !chatsInNav, compactNav = compact && !narrow;
   const [chatAlerts, setChatAlerts] = useState([]);
   const [activity, setActivity] = useState(null);
   useEffect(() => {
@@ -407,9 +437,10 @@ function App({ showRelease, showBuddy }) {
     return () => { document.removeEventListener('click', click, true); audio?.close().catch(() => {}); };
   }, [api, prefs.clickSounds]);
   useEffect(() => {
-    document.documentElement.dataset.theme = prefs.theme;
+    const meetingTheme = detached === 'meetings' && windowParams.has('room') && prefs.meetingTheme;
+    document.documentElement.dataset.theme = meetingTheme && meetingTheme !== 'app' ? meetingTheme : prefs.theme;
     document.documentElement.dataset.palette = prefs.palette || 'forest';
-  }, [prefs.theme,prefs.palette]);
+  }, [prefs.theme,prefs.palette,prefs.meetingTheme]);
   useEffect(() => {
     if (!desktop) return;
     const event = (e) => {
@@ -600,24 +631,27 @@ function App({ showRelease, showBuddy }) {
       <p role="status">Opening your workspace…</p>
     </main>
   ) : (
-    <div className={'shell' + (detached ? ' detached' : '')}>
+    <div className={'shell' + (detached ? ' detached' : ' workspace-shell')} data-compact={compactNav} data-chats={separateChats} data-agenda={maximized && !narrow}>
       {!detached && <aside className={'sidebar ' + (rail ? 'expanded' : '')}>
-        <div className="brand">
+        <div className="brand" title="Monexus">
           <span className="mark">M</span>
           <span>Monexus</span>
+          {!narrow && <IconButton icon={compactNav ? PanelLeftOpen : PanelLeftClose} label={compactNav ? 'Expand navigation' : 'Collapse navigation'} onClick={() => railSize(!compactNav)}/>}
         </div>
         <div className="nav-group">
           <div className="nav-label">Workspace</div>
           {nav.slice(0, 3).map(([k, n, I]) =>
             k === 'channels' ? (
-              <div key={k} id="conversation-navigation" />
+              separateChats || compactNav ? <button key={k} title="Chats and channels" aria-label="Chats and channels" className={'nav-item '+(view === k ? 'selected' : '')}
+                onClick={() => { if (!separateChats) railSize(false); go(k); }}><MessagesSquare/><span>Chats and channels</span></button>
+                : <div key={k} ref={setChatSlot}/>
             ) : (
               <button
                 className={
                   'nav-item ' +
                   (view === k ? 'selected' : '')
                 }
-                key={k}
+                key={k} title={n} aria-label={n}
                 onClick={() => go(k)}
               >
                 <I />
@@ -633,7 +667,7 @@ function App({ showRelease, showBuddy }) {
         </div>
         <div className="nav-group projects">
           <div className="nav-label">
-            <button className="board-directory-link" aria-label="Browse project boards" onClick={()=>go('directory')}>Project boards</button>{' '}
+            <button title="Browse project boards" className="board-directory-link" aria-label="Browse project boards" onClick={()=>go('directory')}><PanelsTopLeft size={16}/>Project boards</button>{' '}
             {me && isAdmin(me) && (
               <button
                 aria-label="Create board"
@@ -648,7 +682,7 @@ function App({ showRelease, showBuddy }) {
           </div>
           {boards.map((b) => (
             <button
-              key={b.id}
+              key={b.id} title={b.name} aria-label={b.name}
               {...navigateOrder.props(
                 'Boards',
                 b.id,
@@ -670,7 +704,7 @@ function App({ showRelease, showBuddy }) {
           {resources.map(([k, n, I]) => (
             <button
               className={'nav-item ' + (view === k ? 'selected' : '')}
-              key={k}
+              key={k} title={n} aria-label={n}
               {...navigateOrder.props(
                 'Resources',
                 k,
@@ -688,7 +722,7 @@ function App({ showRelease, showBuddy }) {
           {isAdmin(me) && (
             <button
               className={'nav-item ' + (view === 'admin' ? 'selected' : '')}
-              onClick={() => go('admin')}
+              title="Administration" onClick={() => go('admin')}
             >
               <ShieldCheck />
               Administration
@@ -696,12 +730,12 @@ function App({ showRelease, showBuddy }) {
           )}
           <button
             className={'nav-item ' + (view === 'settings' ? 'selected' : '')}
-            onClick={() => go('settings')}
+            title="Settings" onClick={() => go('settings')}
           >
             <Settings2 />
             Settings
           </button>
-          <button className="profile" onClick={() => go('settings')}>
+          <button className="profile" title="My profile" aria-label="My profile" onClick={() => setProfileId(me.id)}>
             <Avatar person={me} />
             <span>
               <b>{me?.name || 'Workspace'}</b>
@@ -711,7 +745,8 @@ function App({ showRelease, showBuddy }) {
           </button>
         </div>
       </aside>}
-      {!detached && <SidebarSizer/>}
+      {!detached && !compactNav && <SidebarSizer/>}
+      {!detached && separateChats && <aside className="chat-dock" aria-label="Chats and channels" ref={setChatSlot}/>}
       <QuickActions />
       <main>
         <div className="topbar">
@@ -808,6 +843,7 @@ function App({ showRelease, showBuddy }) {
             key={api.uid}
             {...shared}
             prefs={prefs}
+            agendaSlot={agendaSlot} openCalendar={() => go('calendar')}
             hub={view === 'meetings'}
             onAttendance={setInMeeting} onPlan={mode=>visit('action',mode==='now'?'call':'schedule')}
             visible={view === 'calendar' || view === 'meetings'}
@@ -828,6 +864,7 @@ function App({ showRelease, showBuddy }) {
           {(!detached || detached === 'channels') && <Channels
             key={api.uid}
             {...shared}
+            rail={chatSlot} moveChats={narrow ? null : moveChats} separateChats={separateChats}
             onDirectory={setDashboardChannels} onVisit={visit}
             onUnread={setConversationUnread}
             onActivity={detached ? undefined : setActivity}
@@ -844,6 +881,7 @@ function App({ showRelease, showBuddy }) {
           />}
         </Suspense>
       </main>
+      {!detached && maximized && !narrow && <aside className="agenda-dock" aria-label="Upcoming scheduled meetings" ref={setAgendaSlot}/>}
       {reference && <ShareReference {...shared} link={reference} close={()=>setReference('')}/>}
       {profile && <Modal title="Member profile" onClose={() => setProfileId('')}>
         <div className="form-body member-profile">
