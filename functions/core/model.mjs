@@ -557,6 +557,7 @@ export const defaultPrefs = {
   presence: 'Online',
   theme: 'system',
   banners: true,
+  showInboxBadge: true,
   sound: true,
   clickSounds: false,
   preset: 'forest',

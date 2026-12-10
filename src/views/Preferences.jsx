@@ -203,6 +203,9 @@ export default function Preferences({
       ) : (
         <div className="panel stack">
           <h2>Notifications</h2>
+          <Check checked={p.showInboxBadge !== false} onChange={e => patch({ showInboxBadge: e.target.checked })}>
+            Count unread Inbox items on the Inbox icon and app badge
+          </Check>
           <Check
             checked={p.banners}
             onChange={(e) => patch({ banners: e.target.checked })}

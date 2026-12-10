@@ -271,6 +271,7 @@ function App({ showRelease, showBuddy }) {
   const [contributions, setContributions] = useState({}),
     [conversationUnread, setConversationUnread] = useState(0),
     [unread, setUnread] = useState(0), [policy, setPolicy] = useState(null), [policyError, setPolicyError] = useState('');
+  const inboxBadge = prefsAccount === api?.uid && prefs.showInboxBadge !== false ? unread : 0;
   useEffect(() => api?.watchContributions(setContributions, tell), [api]);
   useEffect(() => {
     setUnread(0);
@@ -278,8 +279,8 @@ function App({ showRelease, showBuddy }) {
     return api?.watchUnread(setUnread, tell);
   }, [api]);
   useEffect(() => {
-    if (!detached) nativeAction('unread_badge', { count: unread + conversationUnread });
-  }, [unread, conversationUnread]);
+    if (!detached) nativeAction('unread_badge', { count: inboxBadge + conversationUnread });
+  }, [inboxBadge, conversationUnread]);
   useEffect(() => { setConversationUnread(0); }, [api]);
   const connect = (next) => {
     restore.current++;
@@ -656,9 +657,9 @@ function App({ showRelease, showBuddy }) {
               >
                 <I />
                 {n}
-                {k === 'inbox' && unread > 0 && (
+                {k === 'inbox' && inboxBadge > 0 && (
                   <small className="unread-count">
-                    {unread > 99 ? '99+' : unread}
+                    {inboxBadge > 99 ? '99+' : inboxBadge}
                   </small>
                 )}
               </button>

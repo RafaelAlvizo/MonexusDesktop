@@ -2,7 +2,8 @@ import React, { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useR
 import { createPortal } from 'react-dom';
 import { Download, File, FolderClosed, Share2, ZoomIn, ZoomOut } from 'lucide-react';
 import { Btn, ErrorText, Modal, saveBlob, saveFile, useJob } from '../ui.jsx';
-import { identifyPreview } from '../attachmentTypes.mjs';
+import { attachmentType, identifyPreview } from '../attachmentTypes.mjs';
+import VideoPlayer from './VideoPlayer.jsx';
 const DocumentContents = lazy(() => import('./DocumentContents.jsx'));
 
 function ByteContents({ blob }) {
@@ -171,6 +172,7 @@ export default function FileViewer({
     job = useJob();
   const stage = useRef(null), displayedImage = useRef(null), wheelAnchor = useRef(null),
     fitWidth = useRef(0);
+  const streamVideo = !provided && !!api?.videoSource && read === api.fileBlob && attachmentType(file).kind === 'video';
   function changeZoom(step) {
     if (!displayedImage.current?.naturalWidth) return;
     if (!zoom) fitWidth.current = displayedImage.current.getBoundingClientRect().width;
@@ -212,6 +214,7 @@ export default function FileViewer({
     fail('');
     showRaw(false);
     setZoom(0);
+    if (streamVideo) return;
     (async () => {
       const data = provided || (await read(file.id, abort.signal)),
         type = await identifyPreview(file, data);
@@ -239,8 +242,8 @@ export default function FileViewer({
       abort.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [read, provided, file.id, file.name, file.mime, attempt]);
-  const kind = asset?.type.kind,
+  }, [read, provided, file.id, file.name, file.mime, attempt, streamVideo]);
+  const kind = streamVideo ? 'video' : asset?.type.kind,
     mediaError = () =>
       fail(
         'This device could not decode the ' + kind + '. You can inspect its file contents below.',
@@ -264,8 +267,9 @@ export default function FileViewer({
             )}
           </div>
         )}
-        {!asset && !error && <p role="status">Opening file…</p>}
-        {asset &&
+        {streamVideo && <VideoPlayer key={file.id} api={api} file={file} opened/>}
+        {!streamVideo && !asset && !error && <p role="status">Opening file…</p>}
+        {!streamVideo && asset &&
           (raw || kind === 'other' ? (
             <ByteContents blob={asset.data} />
           ) : kind === 'image' ? (

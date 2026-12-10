@@ -64,6 +64,46 @@ async function call(token, name, args) {
   assert.equal(res.status, 200, name + ' HTTP ' + res.status);
   return (await res.json()).result;
 }
+async function verifyInboxBadge(uid) {
+  const prefs = await command(uid, 'settings.get');
+  assert.equal(prefs.showInboxBadge, true);
+  const save = prefs => command(uid, 'profile.save', { name: 'Teammate Fixture', prefs });
+  await save({ ...prefs, showInboxBadge: false });
+  const { showInboxBadge, ...olderClient } = prefs;
+  await save(olderClient);
+  assert.equal((await command(uid, 'settings.get')).showInboxBadge, false);
+  await save(prefs);
+  assert.equal((await command(uid, 'settings.get')).showInboxBadge, true);
+}
+async function verifyVideoPlayback(owner, member, outside, scope) {
+  const id = 'video_' + Date.now(), mime = 'video/mp4';
+  const bytes = Buffer.from('video range request fixture');
+  const up = await command(owner, 'file.uploadSession', { id, scope, name: 'clip.mp4', size: bytes.length, mime });
+  assert((await fetch(up.uploadUrl, { method: 'PUT', headers: { 'Content-Type': mime }, body: bytes })).ok);
+  await command(owner, 'file.finish', { id });
+  const url = base + 'fileDownload?id=' + id;
+  const request = uid => fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + issued[uid] } });
+  assert.equal((await request(outside)).status, 403);
+  const res = await request(member);
+  assert.equal(res.status, 200);
+  const { ticket } = await res.json();
+  const source = url + '&playback=' + encodeURIComponent(ticket);
+  const range = header => fetch(source, { headers: { Range: header } });
+  const clip = await range('bytes=2-7');
+  assert.equal(clip.status, 206);
+  assert.equal(clip.headers.get('content-range'), 'bytes 2-7/' + bytes.length);
+  assert.equal(clip.headers.get('content-type'), mime);
+  assert.deepEqual(Buffer.from(await clip.arrayBuffer()), bytes.subarray(2, 8));
+  assert.equal(await (await range('bytes=-3')).text(), bytes.subarray(-3).toString());
+  assert.equal((await range('bytes=999-')).status, 416);
+  assert.equal((await fetch(source.replace('id=' + id, 'id=another_file'))).status, 403);
+  await fs.doc('members/' + member).update({ active: false });
+  try { assert.equal((await range('bytes=0-')).status, 403); }
+  finally { await fs.doc('members/' + member).update({ active: true }); }
+  const ordinary = await fetch(url, { headers: { Authorization: 'Bearer ' + issued[member] } });
+  assert.match(ordinary.headers.get('content-disposition'), /^attachment/);
+  assert.equal(await ordinary.text(), bytes.toString());
+}
 async function verifyRecurringMeetings({t,m,member,use,denied}) {
   const start = Date.now()+3*86400000, weekday = new Date(start).getUTCDay();
   const recurrence = {days:[weekday],timeZone:'UTC'};
@@ -203,6 +243,7 @@ async function check() {
         ...(scopes && { scopes }),
       })
     ).token;
+  await verifyInboxBadge(member);
   const t = await grant(owner),
     m = await grant(member),
     o = await grant(outside);
@@ -366,6 +407,8 @@ async function check() {
     bytes.toString(),
   );
   await denied(o, 'get_attachment', { id: fid });
+  const videoPost = await use(t, 'send_message', { channel, body: 'Video preview fixture' });
+  await verifyVideoPlayback(owner, member, outside, { ...scope, item: videoPost.id });
   const privateChannel = 'private_' + key;
   const settings = {id:privateChannel,kind:'text',name:'Private fixture',everyone:false,
     users:[member,outside],permissions:{post:'member',react:'member',pin:'admin'}};

@@ -1870,7 +1870,6 @@ button.roster-row { width: 100%; text-align: left; color: inherit; background: t
 button.roster-row:hover { background: var(--lane); }
 .conversation-row > .icon-btn { opacity: 0; flex: none; }
 .dm-photo { background: transparent; border: 0; padding: 2px 0 2px 6px; border-radius: 6px; }
-.conversation-list { max-height: min(44vh, 430px); overflow-y: auto; scrollbar-width: thin; }
 .conversation-row:is(:hover,:focus-within) > .icon-btn { opacity: 1; }
 .hidden-conversations > small { display: block; padding: 5px 8px; }
 .conversation-list .rail-order { display: flex; align-items: center; gap: 5px; }
@@ -2137,9 +2136,15 @@ input::placeholder,textarea::placeholder {color:var(--dim);opacity:1;}
 [data-compact=true] .sidebar .profile {padding:6px 0;justify-content:center}
 [data-compact=true] .sidebar .dot {margin:0;width:12px;height:12px}
 .chat-dock,.agenda-dock {min-height:0;overflow:auto;background:var(--paper);scrollbar-width:thin;padding:16px 10px;border-right:1px solid var(--line)}
-.chat-dock .conversation-heading {flex-wrap:wrap;gap:2px}
+.chat-dock {display:flex;flex-direction:column;overflow:hidden}
+.video-prompt {display:grid;place-content:center;justify-items:center;gap:8px;min-height:120px;padding:18px;color:#eaf3fa;background:#192a36;border-radius:12px}
+.attachment-preview .video-prompt {width:min(340px,100%);min-width:min(210px,100%)}
+.video-prompt button {display:inline-flex;flex-direction:column;align-items:center;gap:8px;border:0;background:transparent;color:inherit;font:inherit;font-weight:650;cursor:pointer}
+.video-prompt button:hover,.video-prompt button:focus-visible {color:#b6e8ff}
+.chat-file-draft video,.outgoing-file video {width:min(280px,100%);max-height:180px;border-radius:10px;background:#192a36}
+.chat-dock .conversation-heading {flex:none;flex-wrap:wrap;gap:2px}
 .chat-dock .conversation-heading>.nav-item {font-size:15px;font-weight:670;gap:6px}
-.chat-dock .conversation-list {margin:12px 0;border:0;padding:0}
+.chat-dock .conversation-list {flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;margin:12px 0 0;border:0;padding:0}
 .chat-dock .conversation-list h4 {font-size:13px;color:var(--dim);margin:18px 4px 7px}
 .chat-dock .nav-item,.chat-dock .nav-item svg,.chat-dock .icon-btn,.chat-dock .rail-order {color:var(--ink)}
 .chat-dock .nav-item {border-radius:10px;height:auto;min-height:36px;padding:5px;line-height:1.3}

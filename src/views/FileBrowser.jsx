@@ -8,7 +8,7 @@ import {
   File,
   FileText,
   Folder, History, Pencil,
-  Image,
+  Image, CirclePlay,
   Link2,
   LockKeyhole,
   Search,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { IconButton, More, ErrorText, useJob } from '../ui.jsx';
 import { accessSummary } from './Sharing.jsx';
+import { attachmentType } from '../attachmentTypes.mjs';
 
 const typeNames = {
   folder: 'Folder',
@@ -231,6 +232,7 @@ export default function FileBrowser({
         <span>Name</span><span>Type</span><span>Access</span><span/>
       </div>
       {list.map((n) => {
+        const video = n.kind === 'file' && attachmentType(n).kind === 'video';
         const Icon =
           n.kind === 'folder'
             ? Folder
@@ -240,7 +242,7 @@ export default function FileBrowser({
                 ? Image
                 : ['text', 'credential', 'environment'].includes(n.kind)
                   ? LockKeyhole
-                  : FileText;
+                  : video ? CirclePlay : FileText;
         return (
           <div
             key={n.id}
@@ -252,7 +254,7 @@ export default function FileBrowser({
                 show(e, n);
             }}
           >
-            <button className="file-title" onClick={() => open(n)}>
+            <button className="file-title" title={video ? 'Play ' + n.name : undefined} onClick={() => open(n)}>
               <span className={'file-symbol ' + n.kind}>
                 <Icon size={19} />
               </span>
@@ -263,7 +265,7 @@ export default function FileBrowser({
                 )}
               </span>
             </button>
-            <span>{typeNames[n.kind] || n.kind}</span>
+            <span>{video ? 'Video' : typeNames[n.kind] || n.kind}</span>
             <span className="file-access">
               {n.acl
                 ? accessSummary(n, uid)

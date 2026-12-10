@@ -11,6 +11,8 @@ export default defineConfig(({ mode, command }) => {
     (emulator
       ? ' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*'
       : '');
+  const playback = emulator ? 'http://127.0.0.1:5001/demo-monexus/us-central1/fileDownload'
+    : 'https://us-central1-monexus-main-db.cloudfunctions.net/fileDownload';
   const assets=new URL('./public/pdf/',import.meta.url);
   mkdirSync(assets,{recursive:true});
   for(const dir of ['cmaps','standard_fonts','iccs','wasm']){
@@ -35,7 +37,7 @@ export default defineConfig(({ mode, command }) => {
                   attrs: {
                     'http-equiv': 'Content-Security-Policy',
                     content:
-                      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src " +
+                      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: " + playback + "; font-src 'self'; connect-src " +
                       connections +
                       "; frame-src 'self' https://embed.figma.com https://www.figma.com https://monexus-main-db.firebaseapp.com" +
                       (emulator ? ' http://127.0.0.1:*' : '') +

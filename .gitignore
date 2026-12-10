@@ -32,6 +32,7 @@
 !/functions/
 !/functions/core/
 !/functions/core/model.mjs
+!/functions/core/attachmentTypes.mjs
 !/functions/core/chat.mjs
 !/functions/core/recurrence.mjs
 !/tools/

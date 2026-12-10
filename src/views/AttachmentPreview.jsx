@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import FileViewer from './FileViewer.jsx';
+import VideoPlayer from './VideoPlayer.jsx';
 import { Download, FileText } from 'lucide-react';
 import { Btn, ErrorText, saveFile, useJob } from '../ui.jsx';
 import { attachmentType } from '../attachmentTypes.mjs';
@@ -11,7 +12,8 @@ export function MediaPlaceholder() {
 
 export default function AttachmentPreview({ api, file }) {
   const type = attachmentType(file);
-  const media = ['image', 'audio', 'video'].includes(type.kind);
+  const streamVideo = type.kind === 'video' && !!api.videoSource;
+  const media = !streamVideo && ['image', 'audio', 'video'].includes(type.kind);
   const large = file.size > 64 * 1024 * 1024;
   const [requested, request] = useState(false);
   const [open, setOpen] = useState(false), [visible, setVisible] = useState(false);
@@ -45,7 +47,10 @@ export default function AttachmentPreview({ api, file }) {
   const failure = error && <div><ErrorText error={error}/><Btn onClick={() => retry(n => n + 1)}>Retry preview</Btn></div>;
   const download = <Btn icon={Download} disabled={job.busy} onClick={() => job.run(() => saveFile(api, file.id, file.name))}>Download</Btn>;
   return <div ref={ref} className="attachment-preview">
-    {media ? <figure>
+    {streamVideo ? <figure>
+      {!open && <VideoPlayer key={file.id} api={api} file={file}/>}
+      <figcaption><button type="button" onClick={() => setOpen(true)}>{file.name}</button></figcaption>
+    </figure> : media ? <figure>
       {url && (type.kind === 'image' ?
         <button className="attachment-image" aria-label={'Enlarge ' + file.name} onClick={() => setOpen(true)}>
           <img src={url} alt={file.name} onError={() => setError('This image could not be displayed.')}/>

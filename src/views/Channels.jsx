@@ -1,4 +1,5 @@
 import {workspaceLink} from '../workspaceLinks.mjs';
+import { attachmentType } from '../attachmentTypes.mjs';
 import { quickMenu } from '../Navigation.jsx';
 import { createPortal } from 'react-dom';
 import {
@@ -179,12 +180,14 @@ function PersonIcon({ person, state = 'Offline' }) {
 
 function LocalFilePreview({ file }) {
   const [url, setUrl] = useState('');
+  const { kind, mime } = attachmentType(file);
   useEffect(() => {
-    if (!file.type.startsWith('image/')) { setUrl(''); return; }
-    const next = URL.createObjectURL(file);
+    if (!['image', 'video'].includes(kind)) { setUrl(''); return; }
+    const next = URL.createObjectURL(file.slice(0, file.size, mime));
     setUrl(next);
     return () => URL.revokeObjectURL(next);
-  }, [file]);
+  }, [file, kind, mime]);
+  if (url && kind === 'video') return <video controls playsInline preload="metadata" src={url} aria-label={file.name}/>;
   return url ? <img src={url} alt=""/> : null;
 }
 

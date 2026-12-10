@@ -747,6 +747,17 @@ async function getWorkspace(user) {
       await command('file.finish', { id: key });
       return key;
     },
+    async videoSource(key, signal) {
+      const url = new URL(endpoint + 'fileDownload');
+      url.searchParams.set('id', key);
+      const res = await fetch(url, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + await user.getIdToken() }, cache: 'no-store', signal,
+      });
+      if (!res.ok) throw Error((await res.text()) || 'Could not open this video.');
+      const { ticket, expires } = await res.json();
+      url.searchParams.set('playback', ticket);
+      return { url: url.href, expires };
+    },
     fileBlob: async (key, signal) => (await response('fileDownload', key, signal)).blob(),
     fileResponse: (key, signal) => response('fileDownload', key, signal),
     vaultResponse: (key,signal) => response('vaultAccess', key,signal),
