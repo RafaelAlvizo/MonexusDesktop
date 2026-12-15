@@ -9,7 +9,7 @@ import {
   Inbox,
   BookOpen,
   NotebookPen,
-  CalendarCheck,
+  CalendarCheck, ClipboardList,
   CalendarDays,
   Phone,
   Figma as FigmaIcon,
@@ -61,6 +61,7 @@ const Admin = lazy(() => import('./views/Admin.jsx')),
   Channels = lazy(() => import('./views/Channels.jsx')),
   FigmaResource = lazy(() => import('./views/Figma.jsx')),
   Meetings = lazy(() => import('./views/Meetings.jsx')),
+  TeamForm = lazy(() => import('./views/TeamForm.jsx')),
   Eod = lazy(() => import('./views/Eod.jsx')),
   Canvas = lazy(() => import('./views/Canvas.jsx')),
   Notes = lazy(() => import('./views/Notes.jsx')),
@@ -81,6 +82,7 @@ const nav = [
   ['links', 'Apps & links', Link2],
   ['figma', 'Figma', FigmaIcon],
   ['canvas', 'Whiteboards', Presentation],
+  ['teamForm', 'Team form', ClipboardList],
   ['eod', 'EOD', CalendarCheck],
   ['plugins', 'Plugin library', Puzzle],
 ];
@@ -854,11 +856,12 @@ function App({ showRelease, showBuddy }) {
           />}
         </Suspense>
         <Suspense fallback={null}>
+          {view === 'teamForm' && <TeamForm key={api.uid + me.role} {...shared} />}
           {!detached && <Eod
             key={api.uid}
             {...shared}
             visible={view === 'eod'}
-            requested={eodDate}
+            openBoards={() => go('directory')} requested={eodDate}
           />}
         </Suspense>
         <Suspense fallback={null}>

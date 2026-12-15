@@ -1,12 +1,20 @@
-## Chats and channels
+## Scheduling meetings
 
-- Browse conversations all the way to the bottom of the chat panel. The list uses the available window height and scrolls when it fills up.
+- See today’s meetings in the side panel. Meetings → Upcoming shows the next date for each series. Open Calendar to see individual dates.
+- In Schedule meeting, choose Every day, Weekdays or specific days. Check the first meeting date before saving.
 
-## Inbox badges
+## Calls and audio
 
-- In Settings → Notifications, turn off “Count unread Inbox items on the Inbox icon and app badge” to hide the Inbox count. Unread chats and channels still count, and Inbox items stay available to read.
+- Start or schedule a call from a channel and choose who gets an invitation. Other channel members can use Join meeting in the channel while the call is open.
+- Find guests, duration and admission controls in the updated call form. Use Call settings to change microphone, camera and noise cancellation options.
+- Calls now retry stalled audio connections automatically, including when the meeting window is in the background.
 
-## Video playback
+## Team form
 
-- Choose Play video on a chat or ticket attachment, or open a video in Drive, to watch it inside Monexus. Use the player controls to seek or enter full screen without saving a copy first.
-- In a chat, attach a video and use its preview to check the clip before sending.
+- Open Resources → Team form to answer any questions you choose. You can return and edit your answers. Only you and workspace admins can read them.
+- Admins can edit or hide questions in Questions and review responses in Member answers.
+
+## Reminders and warnings
+
+- At 2:25 PM in the workspace’s EOD time zone, a reminder lets you open Boards to pause active tickets.
+- Admins can send a private warning and review each member’s history in Administration → Warnings. Members can acknowledge the popup or ask for a reminder in five minutes.

@@ -104,6 +104,59 @@ async function verifyVideoPlayback(owner, member, outside, scope) {
   assert.match(ordinary.headers.get('content-disposition'), /^attachment/);
   assert.equal(await ordinary.text(), bytes.toString());
 }
+async function verifyTeamChanges({use,denied,rtdb,grant}) {
+  const admin=await setup('admin'), member=await setup('member'), outsider=await setup('member');
+  const adminToken=await grant(admin,['forms.read','forms.write','warnings.read','warnings.write','meetings.read','meetings.write']);
+  const token=await grant(member,['forms.read','forms.write','warnings.read','warnings.write','meetings.read','meetings.write']);
+  const restricted=await grant(outsider,['team.read','meetings.read']);
+  const action=(t,action,parameters={})=>use(t,'workspace_action',{action,parameters});
+  const refuse=(t,action,parameters={})=>denied(t,'workspace_action',{action,parameters});
+  const form=await action(token,'form.get');
+  const questions=[{id:'q1',label:'One'},{id:'q2',label:'Two'}];
+  const config={questions,rev:form.formRev};
+  await refuse(token,'form.configure',config);
+  const {rev:formRev}=await action(adminToken,'form.configure',config);
+  await refuse(adminToken,'form.configure',config);
+  const response={rev:0,formRev,answers:[{id:'q2',text:'Private'}]};
+  await action(token,'form.save',response);
+  await refuse(token,'form.save',response);
+  await refuse(restricted,'form.get');
+  await assert.rejects(command(outsider,'form.get',{member}));
+  assert.equal((await command(admin,'form.get',{member})).answers[0].text,'Private');
+  await action(adminToken,'form.configure',{rev:formRev,questions:[questions[0],{...questions[1],hidden:true}]});
+  await refuse(token,'form.save',{...response,rev:1});
+  assert.deepEqual((await action(token,'form.get')).answers,[]);
+  const warning={id:'w',member,body:'Review EOD'};
+  await refuse(token,'warning.send',{...warning,member:outsider});
+  await refuse(token,'warning.history',{member});
+  await action(adminToken,'warning.send',warning);
+  await command(admin,'warning.send',warning);
+  await assert.rejects(command(outsider,'warning.ack',{id:'w'}));
+  assert.equal((await action(token,'warning.pending')).body,warning.body);
+  await action(token,'warning.ack',{id:'w'});
+  const history=await action(adminToken,'warning.history',{member});
+  assert.equal(history.items.length,1);
+  assert(history.items[0].acknowledged);
+  const channel='open_'+Date.now();
+  const access=rtdb.ref('channelAccess/'+channel);
+  await access.set({kind:'text',users:{[admin]:true,[member]:true},name:'Open room'});
+  const room=await use(adminToken,'start_meeting',{channel,inviteChannel:false,auto:true,title:'Open call',duration:null});
+  assert.deepEqual(room.invited,[admin]);
+  assert.equal((await action(token,'meeting.channel',{channel}))[0].id,room.id);
+  await refuse(restricted,'meeting.channel',{channel});
+  const join={id:room.id,session:'testGuest'};
+  await assert.rejects(command(outsider,'meeting.join',join));
+  await assert.rejects(command(member,'meeting.decline',{id:room.id,invitationAt:room.start}));
+  assert.equal((await action(token,'meeting.join',join)).status,'admitted');
+  assert(!(await use(token,'list_meetings')).items.some(r=>r.id===room.id));
+  assert.deepEqual((await use(adminToken,'get_meeting',{id:room.id})).invited,[admin]);
+  await access.child('users/'+member).remove();
+  await assert.rejects(command(member,'meeting.pulse',join));
+  await command(member,'meeting.leave',join);
+  await command(admin,'meeting.end',{id:room.id});
+  console.log('PASS form privacy and revisions, scoped warnings, channel membership and silent join');
+}
+
 async function verifyRecurringMeetings({t,m,member,use,denied}) {
   const start = Date.now()+3*86400000, weekday = new Date(start).getUTCDay();
   const recurrence = {days:[weekday],timeZone:'UTC'};
@@ -589,6 +642,7 @@ async function check() {
   assert.equal(restored.photo,preserved.photo);assert.deepEqual(restored.groups,preserved.groups);
   assert((await use(m,'list_conversations')).items.some(c=>c.id===channel));
   await verifyRecurringMeetings({t,m,member,use,denied});
+  await verifyTeamChanges({use,denied,rtdb,grant});
   const day = '2025-01-01';
   await command(member, 'eod.save', { day, body: 'EOD fixture', rev: 0 });
   assert.ok(
@@ -687,6 +741,8 @@ async function check() {
       const request=new EventEmitter();
       request.end=body=>{
         const headers=options.headers,stamp=headers['X-Monexus-Timestamp'];
+        const payload=JSON.parse(body);
+        assert.equal(payload.type,'message.created');assert.equal(payload.message,key);assert.equal(payload.channel,channel);
         assert.equal(headers.Authorization,'Bearer local-fixture-key');
         assert.equal(headers['Content-Type'],'application/json');
         assert.equal(headers['X-Monexus-Signature'],'t='+stamp+',v1='+createHmac('sha256',cursorHook.secret).update(stamp+'.'+body).digest('hex'));
@@ -701,6 +757,8 @@ async function check() {
       datacontenttype:'application/json',data:{value:{name:source.slice('//firestore.googleapis.com/'.length)+'/documents/'+document,fields,createTime:at,updateTime:at}}};
     await mcpChatEvent(event);await mcpChatEvent(event);
     assert.equal(posted,1);
+    const receipts=await fs.collection('mcpWebhookReceipts').where('hook','==',cursorHook.id).get();
+    assert(receipts.docs.some(d=>d.get('status')===202));
   }finally{https.request=originalRequest;}
   await command(owner,'mcp.revoke',{id:hookToken.id});
   assert.equal((await use(t,'list_webhooks')).items.find(h=>h.id===cursorHook.id).active,false);

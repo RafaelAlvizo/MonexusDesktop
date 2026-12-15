@@ -230,6 +230,7 @@ export default function Preferences({
             <Btn onClick={() => { preview.current?.(); preview.current = playMessageSound(messageTone, msgVolume); }}>Preview message sound</Btn>
           </div>
           {desktop && <BannerDisplay/>}
+          <div className="admission-option">
           {desktop && <Check checked={p.closedInvites !== false} onChange={e => patch({closedInvites:e.target.checked})}>
             Receive meeting invitations at Windows sign-in
           </Check>}
@@ -240,6 +241,7 @@ export default function Preferences({
           }}>
             Ring for incoming calls and meeting starts on this device
           </Check>
+          </div>
           <div className="row wrap">
             <Label name={'Ringtone volume · ' + Math.round(ringVolume * 100) + '%'}>
               <input type="range" min="0" max="1" step=".01" value={ringVolume} onChange={e => {

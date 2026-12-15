@@ -402,6 +402,9 @@ async function getWorkspace(user) {
       },error=>{batches[i]=[]; publish(); fail(error);}));
       return () => stops.forEach(stop=>stop());
     },
+    watchJoinedMeeting(id, cb, fail) {
+      return f.onSnapshot(f.doc(db,'meetings',id), snap => cb(snap.data()), fail);
+    },
     watchRoom(id, cb, fail) {
       return f.onSnapshot(
         f.collection(db, 'meetings', id, 'peers'),
@@ -428,6 +431,9 @@ async function getWorkspace(user) {
         },
         fail,
       );
+    },
+    watchWarnings(update, fail) {
+      return f.onSnapshot(f.doc(db,'members',uid,'private','warnings'), snap => update(snap.data()?.ids?.[0] || ''), fail);
     },
     watchEodSchedule(update, fail) {
       return f.onSnapshot(f.doc(db,'config','eodClock'), update, fail);

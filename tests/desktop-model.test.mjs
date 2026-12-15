@@ -526,3 +526,70 @@ test('recurring weekdays stay at local time across daylight saving and omit week
   for(const [anchor,expected] of [[spring,'2027-03-14T07:30:00.000Z'],[fall,'2027-11-07T05:30:00.000Z']])
     assert.equal(new Date(repeatStarts({start:anchor,recurrence:{days:[0],timeZone:zone}},anchor,anchor+8*86400000)[0]).toISOString(),expected);
 });
+
+test('schedule shows today, one upcoming entry per series and only the selected calendar date', async () => {
+  const {scheduleRows,dayKey,firstMeeting}=await import('../src/schedule.mjs');
+  const now=new Date(2026,11,15,8).getTime();
+  const series=Array.from({length:28},(_,i)=>({seriesId:'daily',id:i,start:new Date(2026,11,15+i,9).getTime(),end:null}));
+  const other={id:'other',start:now+3600000};
+  const rows=scheduleRows([{...series[0],start:now-86400000},other,...series],now,dayKey(new Date(series[3].start)));
+  assert.deepEqual(rows.scheduled,[other,series[0]]);
+  assert.deepEqual(rows.upcoming,[other,series[0]]);
+  assert.deepEqual(rows.calendar,[series[3]]);
+  assert.equal(rows.live.length,0);
+  assert.equal(rows.history.length,1);
+  assert.equal(firstMeeting('2026-12-19T09:00',[1,2,3,4,5],'UTC',now),Date.parse('2026-12-21T09:00Z'));
+  assert.equal(firstMeeting('2026-12-15T07:00',[0,1,2,3,4,5,6],'UTC',Date.parse('2026-12-15T08:00Z')),Date.parse('2026-12-16T07:00Z'));
+});
+
+test('voice detects stalled packets on either side, respects mute and limits restarts', async t => {
+  const {voiceRoom}=await import('../src/voice.mjs');
+  const previous={RTCPeerConnection:globalThis.RTCPeerConnection,MediaStream:globalThis.MediaStream};
+  t.after(()=>{for (const [key,value] of Object.entries(previous)) {
+    if(value===undefined) delete globalThis[key]; else globalThis[key]=value;
+  }});
+  let time=1000, tick, receive;
+  const sent=[], connections=[];
+  t.mock.method(Date,'now',()=>time);
+  t.mock.method(globalThis,'setInterval',fn=>{tick=fn;return undefined;});
+  globalThis.MediaStream=class {};
+  globalThis.RTCPeerConnection=class {
+    constructor(){connections.push(this);}
+    connectionState='connected';
+    iceGatheringState='complete';
+    packets=100;
+    addTransceiver(kind) {
+      return {sender:{replaceTrack:async()=>{}},receiver:{track:{kind},
+        getStats:async()=>[{type:'inbound-rtp',packetsReceived:this.packets}]}};
+    }
+    getTransceivers(){return [this.addTransceiver('audio')];}
+    async setRemoteDescription(){}
+    async setLocalDescription(description){this.localDescription=description;}
+    async createAnswer(){return {type:'answer',sdp:'answer'};}
+    async createOffer({iceRestart}){return {type:'offer',sdp:iceRestart?'retry':'initial'};}
+    close(){}
+  };
+  const api={uid:'me',watchSignals:(room,session,cb)=>{receive=cb;return ()=>{};},
+    command:async(name,p)=>{assert.equal(name,'meeting.signal');sent.push(p);}};
+  const room=voiceRoom({api,room:'test',ice:[],session:'b',onRemote:()=>{},onState:()=>{},onError:assert.fail});
+  t.after(()=>room.close());
+  const rows=['a','c'].map(uid=>({uid,session:uid,status:'admitted',muted:false}));
+  const advance=async ms=>{time+=ms;tick();await new Promise(resolve=>setImmediate(resolve));};
+  room.sync(rows);
+  receive({from:'a',session:'a',type:'offer',generation:'g',sdp:'offer'});
+  await advance(0);
+  assert.equal(sent.length,2);
+  await advance(2500);
+  sent.length=0;
+  connections[1].packets++;
+  await advance(11000);
+  assert.deepEqual(sent.map(s=>s.type),['restart']);
+  await advance(1000);
+  assert.equal(sent.length,1);
+  receive({from:'c',session:'c',type:'restart',generation:'r'});
+  await advance(0);
+  assert.equal(sent[1].sdp,'retry');
+  room.sync(rows.map(r=>({...r,muted:true})));
+  await advance(30000);
+  assert.equal(sent.length,2);
+});

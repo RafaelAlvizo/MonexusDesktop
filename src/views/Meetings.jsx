@@ -28,20 +28,18 @@ import { TranscriptArchive } from './Transcriptions.jsx';
 import { getMeetingRingtone, ringtoneVolume, meetingSoundEnabled, ringMeeting } from '../meetingAudio.mjs';
 import { meetingPreference, rememberMeetingPreference } from '../meetingPreferences.mjs';
 
-import { localClock, wallInstant } from '../../functions/core/recurrence.mjs';
+import { localClock } from '../../functions/core/recurrence.mjs';
 const weekdayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-const minute = 60000,
-  dayKey = (d) =>
-    [
-      d.getFullYear(),
-      String(d.getMonth() + 1).padStart(2, '0'),
-      String(d.getDate()).padStart(2, '0'),
-    ].join('-');
+import {dayKey,firstMeeting,scheduleRows} from '../schedule.mjs';
+const minute = 60000;
 const clock = (at) =>
   new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 function Plan({ api, me, members, context, close, created }) {
-  const meeting = context.meeting, channel = context.ch,
+  const channelList = useLoad(() => api.command('channel.list'), [api]);
+  const meeting = context.meeting, channel = context.ch || channelList.data?.find(ch=>ch.id===meeting?.channel),
     instant = context.mode === 'now';
+  const inChannel = channel && channel.kind !== 'direct';
+  const channelPeople = channel ? members.filter(p=>p.active && p.id!==me.id && (channel.everyone || channel.users?.[p.id])).map(p=>p.id) : [];
   const durationKey = instant ? 'instantDuration' : 'scheduledDuration';
   const originalDuration = meeting?.end == null ? '' : String((meeting.end - meeting.start) / minute);
   const first = new Date(meeting?.start ?? Date.now() + 30 * minute);
@@ -64,13 +62,12 @@ function Plan({ api, me, members, context, close, created }) {
     [start, setStart] = useState(localDateTime(first.getTime())),
     [duration, length] = useState(() => meeting ? originalDuration : meetingPreference(me.id, durationKey, instant ? '' : '60')),
     [auto, admission] = useState(() => meeting ? meeting.auto : meetingPreference(me.id, 'autoAdmit', true)),
-    [invited, invite] = useState(() => meeting?.invited.filter(uid => uid !== me.id) || []),
+    [invited, invite] = useState(() => meeting?.invited.filter(uid => uid !== me.id) || channelPeople),
     [query, search] = useState(''),
     [guestType, typeGuests] = useState('People'),
     [roleIds, setRoles] = useState([]),
     [channels, setChannels] = useState([]);
-  const groups = useLoad(() => api.command('roles.list'), [api]),
-    channelList = useLoad(() => api.command('channel.list'), [api]);
+  const groups = useLoad(() => api.command('roles.list'), [api]);
   const guests =
     guestType === 'People'
       ? members.filter((m) => m.active && m.id !== me.id)
@@ -79,6 +76,8 @@ function Plan({ api, me, members, context, close, created }) {
         : (channelList.data || []).filter(
             (c) => c.kind !== 'direct' && c.id !== channel?.id,
           );
+  const matchingGuests = guests.filter(g=>g.name.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a,b) => (guestType==='People' && Number(channelPeople.includes(b.id))-Number(channelPeople.includes(a.id))) || a.name.localeCompare(b.name));
   const selected =
     guestType === 'People'
       ? invited
@@ -92,6 +91,10 @@ function Plan({ api, me, members, context, close, created }) {
         ? setRoles
         : setChannels;
 
+  const allSelected = channelPeople.every(uid=>invited.includes(uid));
+  const chosenStart = meeting && start===localDateTime(meeting.start) && (!days.length || days.includes(new Date(start+'Z').getUTCDay()))
+    ? meeting.start : firstMeeting(start,days,zone,Date.now());
+  const preset = !days.length?'Once':days.length===7?'Every day':days.length===5 && !days.includes(6) && !days.includes(0)?'Weekdays':'Custom';
   const key = useRef(newId('meet')),
     job = useJob();
   return (
@@ -110,10 +113,10 @@ function Plan({ api, me, members, context, close, created }) {
               const fields = { title, duration: duration === '' ? null : Number(duration),
                 invited, roleIds, channels, auto,
                 ...(!instant && {recurrence:days.length ? {days,timeZone:zone} : null, following:!!meeting?.seriesId}),
-                start: meeting && start === localDateTime(meeting.start) ? meeting.start : wallInstant(localClock(zone),Date.parse(start+':00Z')) };
+                start:chosenStart };
               const room = meeting
                 ? await api.command('meeting.update', { ...fields, id: meeting.id, rev: meeting.rev || 0, upcomingOnly: true })
-                : await api.command('meeting.create', { ...fields, id: key.current, channel: channel?.id || '', instant });
+                : await api.command('meeting.create', { ...fields, id: key.current, channel: channel?.id || '', inviteChannel:false, instant });
               if (!meeting || duration !== originalDuration) rememberMeetingPreference(me.id, durationKey, duration);
               if (!meeting || auto !== meeting.auto) rememberMeetingPreference(me.id, 'autoAdmit', auto);
               if (popup) popup.open();
@@ -126,6 +129,7 @@ function Plan({ api, me, members, context, close, created }) {
         }}
       >
         <div className="form-body scroll">
+          <div className={instant ? "call-basics" : ""}>
           <Label name="Meeting name">
             <input
               autoFocus
@@ -136,13 +140,14 @@ function Plan({ api, me, members, context, close, created }) {
               placeholder="Design review"
             />
           </Label>
-          <div className="form-grid">
+          <div className={instant ? "instant-duration" : "form-grid"}>
             {!instant && (
               <>
                 <Label name="Date">
                   <input
                     required
                     type="date"
+                    min={localDateTime(Date.now()).slice(0,10)}
                     value={start.split('T')[0]}
                     onChange={(e) =>
                       setStart(e.target.value + 'T' + start.split('T')[1])
@@ -172,21 +177,27 @@ function Plan({ api, me, members, context, close, created }) {
               </select>
             </Label>
           </div>
-          {!instant && <fieldset className="repeat-days"><legend><Repeat2 size={16}/> Repeat on</legend>
-            <div>{[1,2,3,4,5,6,0].map(n => <button type="button" key={n} aria-label={weekdayNames[n]}
+          </div>
+          {!instant && <fieldset className="repeat-days"><legend><Repeat2 size={16}/> Repeat</legend>
+            <div className="repeat-presets">
+              {Object.entries({'Once':[],'Weekdays':[1,2,3,4,5],'Every day':[1,2,3,4,5,6,0]}).map(([label,values])=>
+                <button key={label} type="button" aria-pressed={preset===label} onClick={()=>setDays(values)}>{label}</button>)}
+            </div>
+            <div className="weekday-strip">{[1,2,3,4,5,6,0].map(n => <button type="button" key={n} aria-label={weekdayNames[n]}
               aria-pressed={days.includes(n)} onClick={() => setDays(ds => ds.includes(n) ? ds.filter(v => v !== n) : [...ds,n])}>{weekdayNames[n].slice(0,3)}</button>)}</div>
-            <small>{days.length ? 'Every week' : 'One-time meeting'} · {zone}{meeting?.seriesId ? ' · Changes apply to this and later meetings.' : ''}</small>
+            <small>{days.length && chosenStart ? 'First meeting · '+new Date(chosenStart).toLocaleString(undefined,{timeZone:zone,weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : 'One-time meeting'} · {zone}</small>
+            {meeting?.seriesId && <small>Changes apply to this and later meetings.</small>}
           </fieldset>}
           <section className="guest-section">
-            <h3>Guests <small>(optional)</small></h3>
-            {channel && (
-              <p>
-                {channel.name} ·{' '}
-                {channel.kind === 'direct'
-                  ? 'Both people invited'
-                  : 'Entire channel invited'}
-              </p>
-            )}
+            <div className="section-line"><h3>Guests</h3>
+              <small>{invited.length} {invited.length===1?'person':'people'} · {roleIds.length} {roleIds.length===1?'role':'roles'} · {channels.length} {channels.length===1?'channel':'channels'}</small>
+            </div>
+            {inChannel ? <div className="channel-access">
+              <Check checked={allSelected} onChange={e=>invite(e.target.checked ? [...new Set([...invited,...channelPeople])] : invited.filter(uid=>!channelPeople.includes(uid)))}>
+                Invite everyone in {channel.name}
+              </Check>
+              <small>Any channel member can join from the channel. Only selected guests get invitations.</small>
+            </div> : channel && <small>{channel.name} · Both people invited</small>}
             <Tabs
               values={['People', 'Roles', 'Channels']}
               value={guestType}
@@ -203,15 +214,12 @@ function Plan({ api, me, members, context, close, created }) {
               onChange={(e) => search(e.target.value)}
             />
             <div className="meeting-people">
-              {guests
-                .filter((g) =>
-                  g.name.toLowerCase().includes(query.toLowerCase()),
-                )
-                .sort((a, b) => a.name.localeCompare(b.name))
-                .map((g) => (
+              {!matchingGuests.length && <small>No matching {guestType.toLowerCase()}.</small>}
+              {matchingGuests.map((g) => (
                   <Check
                     key={g.id}
                     checked={selected.includes(g.id)}
+                    disabled={guestType==='People' && channel?.kind==='direct' && channelPeople.includes(g.id)}
                     onChange={(e) =>
                       setGuests(
                         e.target.checked
@@ -220,43 +228,30 @@ function Plan({ api, me, members, context, close, created }) {
                       )
                     }
                   >
-                    {g.name}
+                    {guestType==='People' && <Avatar person={g}/>}
+                    <span>{g.name}</span>
+                    {inChannel && guestType==='People' && channelPeople.includes(g.id) && <small>Channel</small>}
                   </Check>
                 ))}
             </div>
-            <small>
-              {[
-                invited.length +
-                  ' ' +
-                  (invited.length === 1 ? 'person' : 'people'),
-                roleIds.length +
-                  ' ' +
-                  (roleIds.length === 1 ? 'role' : 'roles'),
-                channels.length +
-                  (channel ? 1 : 0) +
-                  ' ' +
-                  (channels.length + (channel ? 1 : 0) === 1
-                    ? 'channel'
-                    : 'channels'),
-              ].join(' · ')}
-            </small>
             <ErrorText error={groups.error || channelList.error} />
           </section>
-          <Check checked={auto} onChange={(e) => admission(e.target.checked)}>
-            Automatically admit invited people
+          <div className="admission-option"><Check checked={auto} onChange={(e) => admission(e.target.checked)}>
+            {inChannel ? 'Automatically admit guests and channel members' : 'Automatically admit invited people'}
           </Check>
           {!auto && (
             <small>
               You’ll see requests in the call and can admit each person.
             </small>
           )}
+          </div>
           <ErrorText error={job.error} />
         </div>
         <footer>
           <Btn disabled={job.busy} onClick={close}>Cancel</Btn>
           <button
             className="btn primary"
-            disabled={job.busy || !title.trim()}
+            disabled={job.busy || !title.trim() || (!instant && !chosenStart)}
           >
             {meeting ? 'Save changes' : instant ? 'Start call' : 'Schedule meeting'}
           </button>
@@ -478,12 +473,24 @@ export default function Meetings({
       joining.current = false;
     }
   }
-  const target = callRoom && rooms.find(m => m.id === callRoom);
+  const listed = callRoom && rooms.find(m => m.id === callRoom);
+  const needsPreview = !!callRoom && roomListReady && !listed;
+  const preview = useLoad(()=>needsPreview ? api.command('meeting.preview',{id:callRoom}) : null,[api,callRoom,needsPreview]);
+  const target = listed || preview.data;
+  const [joined,setJoined]=useState(null);
+  useEffect(()=>{
+    if (!call || call.room.invited) return;
+    setJoined(null);
+    return api.watchJoinedMeeting(call.id,setJoined,()=>{
+      setCall(null);
+      setJoinMessage('Your access to this channel call ended.');
+    });
+  },[api,call]);
   function closeCall() {
     if (desktop) nativeAction('close_window');
     else window.close();
   }
-  const room = call && (rooms.find((x) => x.id === call.id) || call.room);
+  const room = call && (rooms.find((x) => x.id === call.id) || (joined?.id===call.id && joined) || {...call.room,invited:[]});
   const incoming = !sharingPrivate && rooms.find(x => x.id === invite && !meetingEnded(x, now) && !x.removed?.includes(me.id) && invitationTime(x) + windowMs > now);
   const incomingMode = incoming ? modeFor(incoming) : {};
   const caller = incoming && members.find(p => p.id === (incoming.invitations?.[me.id]?.by || incoming.host));
@@ -512,12 +519,10 @@ export default function Meetings({
   }, [incoming?.id, incoming && invitationTime(incoming), caller?.name, incomingMode.banner, !!policy, call]);
   const archive = hub && listing === 'Transcriptions';
   const history = hub && listing === 'History';
+  const rows = scheduleRows(rooms,now,day);
   const upcoming = rooms.filter(x => !meetingEnded(x, now));
-  const agenda = history ? rooms.filter(x => meetingEnded(x, now)).reverse() :
-    upcoming.filter(x => hub ? x.start > now : dayKey(new Date(x.start)) === day);
-  const current = rooms.filter(
-    (x) => x.start <= now && !meetingEnded(x, now),
-  );
+  const agenda = history ? rows.history : hub ? rows.upcoming : rows.calendar;
+  const current = hub ? rows.live : rows.live.filter(m=>dayKey(new Date(m.start))===day);
   useEffect(() => {
     if (invite && !incoming) setInvite(null);
   }, [invite, incoming]);
@@ -535,22 +540,23 @@ export default function Meetings({
     <>
       {agendaSlot && createPortal(<>
         <header className="agenda-clock"><time>{clock(now)}</time><span>{new Date(now).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})}</span></header>
-        <div className="section-line"><h2>Scheduled meetings</h2><IconButton icon={CalendarPlus} label="Schedule a meeting" onClick={() => setPlan({mode:'schedule'})}/></div>
+        <div className="section-line"><h2>Today’s meetings</h2><IconButton icon={CalendarPlus} label="Schedule a meeting" onClick={() => setPlan({mode:'schedule'})}/></div>
         {error && <ErrorText error={error}/>}
-        {rooms.filter(m => !m.instant && !m.ended && m.start >= now).map(m => <button className="agenda-card" key={m.id}
+        {rows.scheduled.map(m => <button className="agenda-card" key={m.id}
           onClick={() => {
-            if (m.host === me.id) setPlan({meeting:m});
+            if (m.start<=now) job.run(()=>openMeeting(m));
+            else if (m.host === me.id) setPlan({meeting:m});
             else { select(dayKey(new Date(m.start))); openCalendar?.(); }
           }}>
-          <time>{new Date(m.start).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})} · {clock(m.start)}</time>
+          <time>{m.start<=now?'Join now · ':''}{clock(m.start)}</time>
           <strong>{m.title}</strong><small>{m.recurrence && <Repeat2 size={13}/>} {members.find(p=>p.id===m.host)?.name}</small>
         </button>)}
-        {roomListReady && !rooms.some(m => !m.instant && !m.ended && m.start >= now) && <p className="muted">No upcoming meetings.</p>}
+        {roomListReady && !rows.scheduled.length && <p className="muted">No more meetings today.</p>}
       </>,agendaSlot)}
       {callRoom && !call && <section className="page">
         <h1>{target?.title || 'Meeting'}</h1>
         {target && !meetingEnded(target,now) ? <Prejoin key={target.id} person={me} busy={job.busy}
-          join={devices => job.run(()=>join(target,devices))}/> : <p role="status">{error || (roomListReady ? 'This meeting is unavailable.' : 'Opening meeting…')}</p>}
+          join={devices => job.run(()=>join(target,devices))}/> : <p role="status">{error || preview.error || (roomListReady && !preview.loading ? 'This meeting is unavailable.' : 'Opening meeting…')}</p>}
         {joinMessage && <p role="status">{joinMessage}</p>}
         <ErrorText error={job.error}/>
         <Btn onClick={closeCall}>Close window</Btn>
@@ -569,7 +575,7 @@ export default function Meetings({
               <Btn
                 kind="primary"
                 icon={CalendarPlus}
-                onClick={() => setPlan({ mode: 'schedule', day })}
+                onClick={() => setPlan({ mode: 'schedule', day:hub?undefined:day })}
               >
                 Schedule meeting
               </Btn>
@@ -621,7 +627,7 @@ export default function Meetings({
                     </small>
                   </div>
                   <div>
-                    {meetingEnded(m, now) ? (
+                    {history || meetingEnded(m, now) ? (
                       <small>{m.cancelled ? 'Cancelled' : 'Ended'}</small>
                     ) : now >= m.start ? (
                       joinButton(m)
@@ -656,6 +662,7 @@ export default function Meetings({
           close={() => setPlan(null)}
           created={async (m) => {
             select(dayKey(new Date(m.start)));
+            if (m.channel && m.instant) window.dispatchEvent(new Event('monexus-channel-call'));
             if (m.instant) localStorage.setItem(seen(m.id, 'open'), '1');
             else tell(plan.meeting ? 'Meeting updated.' : 'Meeting scheduled.');
             setPlan(null);
@@ -700,7 +707,7 @@ export default function Meetings({
           m={room}
           entry={call}
           exit={(msg) => {
-            setCall(null);
+            setCall(null); setJoined(null);
             if (msg) setJoinMessage(msg);
             else closeCall();
           }}

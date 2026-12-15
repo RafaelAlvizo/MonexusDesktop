@@ -83,7 +83,7 @@ function CursorWebhooks({ api }) {
 export function AssistantConnection({ api }) {
   const [lifetime, setLifetime] = useState(''), [permission, setPermission] = useState('');
   const [restricted,setRestricted]=useState(false), [selected,setSelected]=useState([]);
-  const tokenAreas=['chat','files','meetings','team','eod','figma','webhooks','boards','notes','library','whiteboards','settings'];
+  const tokenAreas=['chat','files','meetings','team','forms','warnings','eod','figma','webhooks','boards','notes','library','whiteboards','settings'];
   const [token, setToken] = useState(''), [reveal, setReveal] = useState(false);
   const job = useJob(), status = useLoad(() => api.command('mcp.status'), [api]);
   const [name,setName] = useState(''), [issuedId,setIssuedId] = useState('');

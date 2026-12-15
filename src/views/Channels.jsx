@@ -60,6 +60,37 @@ import {
   Attachments,
   openLink,
 } from '../ui.jsx';
+import {reserveCallWindow} from '../native.mjs';
+
+function ChannelCalls({api,ch,tell}) {
+  const [rooms,setRooms]=useState([]);
+  useEffect(()=>{
+    let live=true, timer, checking=false;
+    async function refresh(){
+      if(!live || checking) return;
+      checking=true;
+      clearTimeout(timer);
+      try {
+        const list=await api.command('meeting.channel',{channel:ch.id});
+        if(live) setRooms(list);
+      } catch {
+        if(live) setRooms([]);
+      } finally {
+        checking=false;
+        if(live) timer=setTimeout(refresh,20000);
+      }
+    }
+    refresh();
+    window.addEventListener('focus',refresh);
+    window.addEventListener('monexus-channel-call',refresh);
+    return ()=>{live=false; clearTimeout(timer);window.removeEventListener('focus',refresh);window.removeEventListener('monexus-channel-call',refresh);};
+  },[api,ch.id]);
+  return rooms.length>0 && <div className="channel-calls">{rooms.map(room=>
+    <div className="section-line" key={room.id}><span><Video size={16}/> {room.title}</span>
+      <Btn kind="primary" icon={Phone} onClick={()=>{
+        try {reserveCallWindow(room.id,room.title).open();} catch(e){tell(e.message);}
+      }}>Join meeting</Btn></div>)}</div>;
+}
 function ChannelSettings({ api, initial, members, onClose, saved }) {
   const [c, set] = useState(
       initial
@@ -755,6 +786,7 @@ function Feed({
           </Btn>
         </div>
       </div>
+      {ch.kind !== 'direct' && <ChannelCalls {...{api,ch,tell}}/>}
       {pinned && recent.length === pinLimit && (
         <Btn onClick={() => setPinLimit((n) => n + 50)}>
           Load more pinned posts

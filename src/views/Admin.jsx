@@ -1,3 +1,4 @@
+import { WarningHistory } from './Warnings.jsx';
 import {Roles} from './Sharing.jsx';
 import React, { useState } from 'react';
 import { Plus, Settings2, Trash2, ShieldCheck, KeyRound } from 'lucide-react';
@@ -250,6 +251,7 @@ export default function Admin({ api, me, members, tell, contributions, onProfile
       <Tabs
         values={[
           'Members',
+          'Warnings',
           'Team roles',
           'Access controls',
           'Notification policy',
@@ -287,7 +289,7 @@ export default function Admin({ api, me, members, tell, contributions, onProfile
                 )}
             </div>
           ))
-        ) : tab === 'Team roles' ? <Roles {...{api,members}}/> : tab === 'Access controls' ? (
+        ) : tab === 'Warnings' ? <WarningHistory {...{api,me,members,tell}}/> : tab === 'Team roles' ? <Roles {...{api,members}}/> : tab === 'Access controls' ? (
           <Contributions {...{api, me, members, contributions, tell}} />
         ) : tab === 'Notification policy' ? (
           <Policies {...{ api, members, tell }} />

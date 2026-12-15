@@ -199,3 +199,9 @@ body:has(.call-overlay) .quick-actions{z-index:1600;}
 .caption-heading > span,.caption-heading button,.share-audio-status {color:var(--call-green);}
 .meeting-admission {color:var(--ink);background:var(--paper);}
 .call-overlay .modal {background:var(--paper);color:var(--ink);}
+
+.call-settings-body .check {background:var(--bg);border-radius:10px;padding:10px 12px;min-height:42px}
+.call-settings-body .label select {height:37px;border-radius:9px;background:var(--bg)}
+.call-settings-body .background-choices button {border-radius:10px}
+.call-settings-body h4 {color:var(--accent);letter-spacing:.02em}
+.call-settings-body input[type=range] {width:100%;accent-color:var(--accent)}

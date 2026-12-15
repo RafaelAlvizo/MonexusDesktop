@@ -59,8 +59,18 @@ function RoomAudio({ remote, volume, levels, uid }) {
       });
     }
     play();
+    const tracks=[...current.values()].map(audio=>audio.srcObject.getAudioTracks()[0]);
+    for(const track of tracks) track.addEventListener('unmute',play);
+    const retry=setInterval(()=>{if([...current.values()].some(a=>a.paused)) play();},4000);
     document.addEventListener('click', play);
-    return () => { live = false; document.removeEventListener('click', play); };
+    window.addEventListener('focus', play);
+    return () => {
+      live=false;
+      clearInterval(retry);
+      for(const track of tracks) track.removeEventListener('unmute',play);
+      window.removeEventListener('focus',play);
+      document.removeEventListener('click',play);
+    };
   }, [remote, volume, levels, uid]);
   useEffect(() => () => {
     players.current.forEach(audio => { audio.pause(); audio.srcObject = null; });
@@ -303,12 +313,14 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   useEffect(() => {
     if (!admitted || !window.AudioContext) return;
     const audio = new AudioContext({sampleRate:48000});
-    const resume = () => { if (audio.state === 'suspended') audio.resume().catch(() => {}); };
+    const resume = () => { if (['suspended','interrupted'].includes(audio.state)) audio.resume().catch(() => {}); };
+    audio.addEventListener('statechange',resume);
+    window.addEventListener('focus',resume);
     resume();
     document.addEventListener('click', resume);
     audioContext.current = audio;
     setContext(audio);
-    return () => { document.removeEventListener('click', resume); mixer.current?.close(); mixer.current = null; audioContext.current = null; audio.close().catch(() => {}); };
+    return () => { audio.removeEventListener('statechange',resume); window.removeEventListener('focus',resume); document.removeEventListener('click', resume); mixer.current?.close(); mixer.current = null; audioContext.current = null; audio.close().catch(() => {}); };
   }, [admitted]);
   useEffect(() => {
     const mediaDevices = navigator.mediaDevices;
@@ -489,6 +501,13 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       voice.current?.getTracks().forEach(t => t.stop());
       voice.current = stream;
       setSpeechTrack(track);
+      track.addEventListener('ended',()=>{
+        if (!alive.current || voice.current!==stream || facts.current.muted) return;
+        facts.current.muted=true;
+        setMic(false);
+        pulse().catch(e=>fail(e.message));
+        fail('Microphone disconnected. Choose a microphone in Call settings and unmute.');
+      },{once:true});
     } finally {
       if (voice.current !== stream) stream.getTracks().forEach(t => t.stop());
     }
@@ -679,7 +698,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
               rememberMeetingPreference(me.id, 'autoAdmit', auto);
             });
           }} disabled={job.busy}>
-            Automatically admit invited people
+            {m.channel && !m.channel.startsWith('dm_') ? 'Automatically admit guests and channel members' : 'Automatically admit invited people'}
           </Check>}
           <ErrorText error={error || job.error} />
           </div>

@@ -1,6 +1,6 @@
 {
   "name": "Monexus Workspace",
-  "version": "1.6.5",
+  "version": "1.6.6",
   "transport": "streamable-http",
   "endpoint": "https://us-central1-monexus-main-db.cloudfunctions.net/assistantMcp",
   "authentication": "Bearer personal access token",
@@ -14,6 +14,10 @@
     "meetings.write",
     "team.read",
     "team.write",
+    "forms.read",
+    "forms.write",
+    "warnings.read",
+    "warnings.write",
     "eod.read",
     "eod.write",
     "figma.read",
@@ -65,6 +69,8 @@
     "channel.pin": "chat.write",
     "channel.vote": "chat.write",
     "meeting.create": "meetings.write",
+    "meeting.channel": "meetings.read",
+    "meeting.preview": "meetings.read",
     "meeting.update": "meetings.write",
     "meeting.cancel": "meetings.write",
     "meeting.join": "meetings.write",
@@ -133,6 +139,13 @@
     "links.list": "settings.read",
     "links.save": "settings.write",
     "links.remove": "settings.write",
+    "form.get": "forms.read",
+    "form.configure": "forms.write",
+    "form.save": "forms.write",
+    "warning.send": "warnings.write",
+    "warning.history": "warnings.read",
+    "warning.pending": "warnings.read",
+    "warning.ack": "warnings.write",
     "eod.settings": "eod.read",
     "eod.configure": "eod.write",
     "eod.status": "eod.read",
@@ -372,6 +385,8 @@
               "channel.pin",
               "channel.vote",
               "meeting.create",
+              "meeting.channel",
+              "meeting.preview",
               "meeting.update",
               "meeting.cancel",
               "meeting.join",
@@ -440,6 +455,13 @@
               "links.list",
               "links.save",
               "links.remove",
+              "form.get",
+              "form.configure",
+              "form.save",
+              "warning.send",
+              "warning.history",
+              "warning.pending",
+              "warning.ack",
               "eod.settings",
               "eod.configure",
               "eod.status",
@@ -469,12 +491,18 @@
     },
     {
       "name": "start_meeting",
-      "description": "Start an instant meeting. Duration defaults to 30 minutes; pass null for no time limit.",
+      "description": "Start an instant meeting. Duration defaults to 30 minutes. Pass null for no time limit. For channel calls, set inviteChannel to false to ring only selected guests.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "title": {
             "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "inviteChannel": {
+            "type": "boolean"
           },
           "invited": {
             "type": "array",
@@ -1574,7 +1602,7 @@
     },
     {
       "name": "create_meeting",
-      "description": "Create an instant meeting (default) or schedule with start. Invites member IDs, channels or roles.",
+      "description": "Create an instant meeting (default) or schedule with start. Use channel for an open channel meeting. Set inviteChannel to false to ring only selected people, roles or extra channels. Direct calls always invite both participants.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1587,6 +1615,15 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "inviteChannel": {
+            "type": "boolean"
           },
           "recurrence": {
             "type": [

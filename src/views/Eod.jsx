@@ -1,3 +1,4 @@
+import { WarningPopup } from './Warnings.jsx';
 import { createPortal } from 'react-dom';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -233,7 +234,8 @@ function ReportEditor({ api, entry, close, saved, onDraft, discard }) {
     document.body,
   );
 }
-export default function Eod({ api, me, members, tell, visible, requested }) {
+export default function Eod({ api, me, members, tell, visible, requested, openBoards }) {
+  const [pauseDay,remind]=useState(null);
   const sharingPrivate = usePresentationPrivacy();
   const [day, setDay] = useState(''),
     [today, setToday] = useState(''),
@@ -264,6 +266,8 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
         if (!live) return;
         setToday(s.today);
         delay = Math.min(s.checkIn, 300000);
+        if (s.pauseDue && !sharingPrivate && localStorage.getItem('monexus.pause.seen.' + me.id) !== s.today)
+          remind(s.today);
         const key = 'monexus.eod.seen.' + me.id;
         if (
           s.eligible &&
@@ -328,6 +332,13 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
     setEditor(null);
     opened.current = null;
   };
+  useEffect(()=>{
+    if(pauseDay && !editor && !sharingPrivate) nativeAction('restore');
+  },[pauseDay,!!editor,sharingPrivate]);
+  function dismissPause() {
+    localStorage.setItem('monexus.pause.seen.' + me.id,pauseDay);
+    remind(null);
+  }
   function showEditor() {
     job.run(async () => {
       const selected = displayDay;
@@ -339,6 +350,14 @@ export default function Eod({ api, me, members, tell, visible, requested }) {
   const own = data?.items.some((r) => r.author === me.id);
   return (
     <>
+      <WarningPopup api={api} tell={tell} hidden={sharingPrivate || !!editor || !!pauseDay}/>
+      {pauseDay && !sharingPrivate && !editor && createPortal(<div className="eod-focus">
+        <Modal title="Pause your tickets" onClose={dismissPause}>
+          <div className="form-body"><p>Remember to move your active tickets to Pause before you finish work today.</p></div>
+          <footer><Btn onClick={dismissPause}>Got it</Btn>
+            <Btn kind="primary" onClick={()=>{dismissPause();openBoards();}}>Open boards</Btn></footer>
+        </Modal>
+      </div>,document.body)}
       {visible && (
         <div className="page eod-page">
           <div className="page-head">
