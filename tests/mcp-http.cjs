@@ -150,10 +150,46 @@ async function verifyTeamChanges({use,denied,rtdb,grant}) {
   assert.equal((await action(token,'meeting.join',join)).status,'admitted');
   assert(!(await use(token,'list_meetings')).items.some(r=>r.id===room.id));
   assert.deepEqual((await use(adminToken,'get_meeting',{id:room.id})).invited,[admin]);
+  const host = {room:room.id,session:'hostSession'}, guest = {room:room.id,session:join.session};
+  const readNotes = uid => fetch('http://127.0.0.1:8080/v1/projects/demo-monexus/databases/(default)/documents/meetings/'+room.id+'/brainstorm/current',
+    {headers:{Authorization:'Bearer '+issued[uid]}}).then(r=>r.status);
+  await refuse(adminToken,'brainstorm.get',host);
+  await command(admin,'meeting.join',{id:room.id,session:host.session});
+  const first = {...host,id:'one',kind:'objective',text:'Agree on dates',rev:0};
+  const second = {...guest,id:'two',kind:'idea',text:'Una reunión',rev:0};
+  const [one,two] = await Promise.all([command(admin,'brainstorm.save',first), action(token,'brainstorm.save',second)]);
+  assert.equal(await readNotes(member),200);
+  assert.equal(await readNotes(outsider),403);
+  await refuse(restricted,'brainstorm.get',guest);
+  await refuse(token,'brainstorm.save',{...first,...guest,rev:one.rev});
+  await refuse(token,'brainstorm.delete',{...guest,id:one.id,rev:one.rev});
+  await refuse(token,'brainstorm.get',{...guest,session:'stale'});
+  const edited = await action(token,'brainstorm.save',{...second,rev:two.rev,text:'Una reunión semanal'});
+  await refuse(adminToken,'brainstorm.delete',{...host,id:two.id,rev:two.rev});
+  const board=await action(adminToken,'brainstorm.get',host);
+  assert.equal(board.entries.length,2);
+  assert(board.entries.some(n=>n.rev===edited.rev && n.text===edited.text));
+  const listed=await use(adminToken,'get_meeting',{id:room.id});
+  assert.equal(listed.brainstorm,true);
+  assert.equal((await use(adminToken,'list_meetings')).items.find(m=>m.id===room.id).brainstorm,true);
+  const {eventsFor}=await import('../functions/mcp/webhooks.mjs');
+  assert.deepEqual(eventsFor('meeting',room,listed,{room:room.id}),[{type:'meeting.updated',meeting:room.id}]);
+  await refuse(adminToken,'brainstorm.clear',{room:room.id,rev:board.rev});
   await access.child('users/'+member).remove();
   await assert.rejects(command(member,'meeting.pulse',join));
   await command(member,'meeting.leave',join);
   await command(admin,'meeting.end',{id:room.id});
+  await refuse(token,'brainstorm.get',guest);
+  assert.equal(await readNotes(member),403);
+  assert.equal(await readNotes(admin),200);
+  await refuse(adminToken,'brainstorm.save',{...first,text:'Too late',rev:one.rev});
+  await command(admin,'brainstorm.delete',{room:room.id,id:two.id,rev:edited.rev});
+  await refuse(adminToken,'brainstorm.clear',{room:room.id,rev:board.rev});
+  const latest=await action(adminToken,'brainstorm.get',{room:room.id});
+  assert.deepEqual(latest.entries,[one]);
+  await action(adminToken,'brainstorm.clear',{room:room.id,rev:latest.rev});
+  assert.equal((await use(adminToken,'get_meeting',{id:room.id})).brainstorm,false);
+  console.log('PASS live and archived brainstorming, permissions, revisions and webhook privacy');
   console.log('PASS form privacy and revisions, scoped warnings, channel membership and silent join');
 }
 
@@ -621,6 +657,13 @@ async function check() {
     [],
   );
   await denied(o, 'get_meeting', { id: room.id });
+  const removeRun = {run,confirm:room.title};
+  await assert.rejects(command(member,'transcript.delete',removeRun));
+  await assert.rejects(command(owner,'transcript.delete',{run,confirm:'Wrong'}));
+  await use(t,'workspace_action',{action:'transcript.delete',parameters:removeRun});
+  assert.equal((await fs.doc('transcriptions/'+run).get()).exists,false);
+  assert.equal((await fs.doc('transcriptions/'+run+'/lines/one').get()).exists,false);
+  assert.equal(await command(owner,'transcript.delete',removeRun),true);
   const update = await use(t, 'update_meeting', {
     id: room.id,
     rev: 0,

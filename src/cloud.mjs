@@ -377,6 +377,10 @@ async function getWorkspace(user) {
       const b=f.onSnapshot(f.doc(profile,'private','dashboardActivity'),s=>activity(s.data()?.items || []),fail);
       return () => {a(); b();};
     },
+    watchBrainstorm(room, update, fail) {
+      return f.onSnapshot(f.doc(db,'meetings',room,'brainstorm','current'),
+        snap => update(snap.data() || {rev:0,entries:[]}), fail);
+    },
     watchTranscriptLines(run, update, fail) {
       const lines=f.collection(db,'transcriptions',run,'lines');
       return f.onSnapshot(f.query(lines,f.orderBy('at'),f.limitToLast(61)),snap =>

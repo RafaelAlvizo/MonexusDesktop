@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Captions, Download, FileText } from 'lucide-react';
-import { Btn, ErrorText, Label, Modal, saveBlob, useJob } from '../ui.jsx';
+import { quickMenu } from '../Navigation.jsx';
+import { ConfirmRemoval } from './Brainstorm.jsx';
+import { Captions, Download, FileText, MoreHorizontal } from 'lucide-react';
+import { Btn, IconButton, ErrorText, Label, Modal, saveBlob, useJob } from '../ui.jsx';
 import { isAdmin, newId } from '../../functions/core/model.mjs';
 import { liveSpeech } from '../liveSpeech.mjs';
 import { transcriptFile } from '../transcriptFile.mjs';
@@ -338,7 +340,14 @@ function ArchivedTranscript({api,run,close}) {
         {transcript.pending ? <p role="status">Finishing the last captions…</p> : !transcript.lines.length && <p>No speech was transcribed.</p>}</>}
     </div><footer><Btn icon={Download} disabled={!transcript || transcript.pending} onClick={()=>downloadFile(transcript)}>Download .txt</Btn></footer></Modal>;
 }
-export function TranscriptArchive({ api, me, now }) {
+export function TranscriptArchive({ api, me, now, rooms }) {
+  const [target,setTarget]=useState(null);
+  const menu=(e,run)=>quickMenu(e,[
+    {label:'Open transcript',run:()=>open(run)},
+    {label:'Download .txt',run:()=>job.run(()=>save(run))},
+    (admin || run.startedBy===me.id || rooms.some(m=>m.id===run.room && m.host===me.id)) &&
+      {label:'Delete transcription',run:()=>setTarget(run)}
+  ]);
   const [runs, update] = useState(null),[reading,open]=useState(null),
     [error, fail] = useState(''),
     [saving, setSaving] = useState(''),
@@ -367,14 +376,18 @@ export function TranscriptArchive({ api, me, now }) {
       <h2>Transcription files</h2>
       <ErrorText error={error || job.error} />
       {files.map((run) => (
-        <article className="agenda-item" key={run.id}>
+        <article className="agenda-item" key={run.id} onContextMenu={e=>menu(e,run)}>
           <button type="button" className="transcript-open" onClick={()=>open(run)} aria-label={'Open transcript: '+run.title}><FileText size={18}/><span>
             <strong>{run.title}</strong><small>{new Date(run.startedAt).toLocaleString()} · View transcript</small></span></button>
           <Btn icon={Download} disabled={job.busy} onClick={() => job.run(() => save(run))}>
             {saving === run.id ? 'Preparing file…' : 'Download .txt'}
           </Btn>
+          <IconButton label="Transcription actions" icon={MoreHorizontal} onClick={e=>menu(e,run)}/>
         </article>
       ))}
+      {target && <ConfirmRemoval title="Delete transcription" close={()=>setTarget(null)}
+        detail={'This permanently deletes the transcription of “'+target.title+'” for all recipients.'}
+        remove={()=>api.command('transcript.delete',{run:target.id,confirm:target.title})}/>}
       {reading && <ArchivedTranscript api={api} run={reading} close={()=>open(null)}/>}
       {!files.length && (
         <div className="resource-empty">

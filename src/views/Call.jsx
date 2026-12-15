@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LiveCaptions, TranscriptionSetup, useMeetingSpeech } from "./Transcriptions.jsx";
-import { Captions, CircleDot, Presentation, Mic, MicOff, MonitorUp, PhoneOff, Settings2, Users, Video, VideoOff, Volume2, X, ImagePlus, Blend, Ban, Check as Tick, ChevronUp } from 'lucide-react';
+import { BrainstormPanel } from './Brainstorm.jsx';
+import { Lightbulb, Captions, CircleDot, Presentation, Mic, MicOff, MonitorUp, PhoneOff, Settings2, Users, Video, VideoOff, Volume2, X, ImagePlus, Blend, Ban, Check as Tick, ChevronUp } from 'lucide-react';
 import { Avatar, Btn, ErrorText, Check, Label, Modal, WindowPin, useJob } from '../ui.jsx';
 import { meetingEnded, meetingModerator } from '../../functions/core/model.mjs';
 import { meetingMix } from '../meetingMix.mjs';
@@ -135,6 +136,8 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     [cameraId, setCameraId] = useState(() => meetingPreference(me.id, 'camera', '')),
     [error, fail] = useState(''),
     [ready, setReady] = useState(false);
+  const flushNotes = useRef(null);
+  const [notesOpen, showNotes] = useState(null), [noteCount, setNoteCount] = useState(0);
   const [settings, showSettings] = useState(false),
     [input, setInput] = useState(() => meetingPreference(me.id, 'mic', '')),
     [devices, setDevices] = useState([]),
@@ -270,7 +273,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   async function leave() {
     if (leaving.current) return;
     leaving.current = true;
-    try { await Promise.all([stopRecording(false,true),drainSpeech()]); await command('leave'); await exit(); }
+    try { await flushNotes.current?.(); await Promise.all([stopRecording(false,true),drainSpeech()]); await command('leave'); await exit(); }
     catch (e) { leaving.current = false; throw e; }
   }
   useEffect(() => {
@@ -284,7 +287,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       if (e.data?.kind === 'workspace_shutdown') {
         video.current?.cancelPicker();
         leaving.current = true;
-        Promise.all([stopRecording(false),drainSpeech()]).catch(() => {}).finally(() => { release?.(); nativeAction('close_window'); });
+        Promise.all([stopRecording(false),drainSpeech(),flushNotes.current?.()]).catch(() => {}).finally(() => { release?.(); nativeAction('close_window'); });
       }
     };
     const beforeUnload = e => { if (!leaving.current) { e.preventDefault(); e.returnValue = ''; } };
@@ -301,6 +304,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   }, [session]);
   const admitted = (self?.status || entry.status) === 'admitted';
   const attending = admitted && !meetingEnded(m, now);
+  const brainstorming = attending && !settings && (notesOpen ?? noteCount>0);
   const transcription=attending ? m.transcription : null;
   useEffect(() => {
     nativeAction('meeting_shortcuts', {enabled:attending && ready});
@@ -574,7 +578,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   async function finish() {
     if (confirmClose === 'leave') return leave();
     leaving.current = true;
-    try { const saving=stopRecording(false,true); await command('end'); await saving; await exit(); }
+    try { await flushNotes.current?.(); const saving=stopRecording(false,true); await command('end'); await saving; await exit(); }
     catch (e) { leaving.current = false; throw e; }
   }
   useEffect(() => {
@@ -614,9 +618,11 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     >
       <header className="call-header">
         <div className="meeting-identity"><span className="meeting-mark" aria-hidden="true">M</span><h2>{m.title}</h2></div>
-        <div className="meeting-info">{visual.source === 'screen' && !desktop && <Btn onClick={() => hideTools(!toolsHidden)}>{toolsHidden ? 'Show controls' : 'Hide controls'}</Btn>}{soundShared && <span className="share-audio-status" role="status">Sharing audio</span>}{recordingNames.length>0 && <span className="recording-indicator" role="status" title={recordingNames.join(', ')}>Recording · {recordingNames.join(', ')}</span>}<span aria-label={active.length + ' in call'}><Users size={15}/>{active.length}</span><WindowPin /></div>
+        <div className="meeting-info">{visual.source === 'screen' && !desktop && <Btn onClick={() => hideTools(!toolsHidden)}>{toolsHidden ? 'Show controls' : 'Hide controls'}</Btn>}{soundShared && <span className="share-audio-status" role="status">Sharing audio</span>}{recordingNames.length>0 && <span className="recording-indicator" role="status" title={recordingNames.join(', ')}>Recording · {recordingNames.join(', ')}</span>}{attending && <button type="button" className="brain-toggle" aria-label="Brainstorming" aria-expanded={brainstorming}
+          onClick={()=>{showSettings(false);showNotes(!brainstorming)}}><Lightbulb size={16}/><span>Brainstorming</span>{noteCount>0 && <b>{noteCount}</b>}</button>}
+          <span aria-label={active.length + ' in call'}><Users size={15}/>{active.length}</span><WindowPin /></div>
       </header>
-      <main className={'call-main' + (settings ? ' with-settings' : '')}>
+      <main className={'call-main' + (settings ? ' with-settings' : brainstorming ? ' with-brainstorm' : '')}>
         {settings && admitted && <section className="call-settings" aria-label="Call settings" ref={panel} tabIndex={-1}
           onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); closeSettings(); } }}>
           <header><h3>Call settings</h3><button className="call-icon" type="button" aria-label="Done" title="Close settings" onClick={closeSettings}><X size={19}/></button></header>
@@ -784,6 +790,8 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
         )}
         {!settings && <ErrorText error={error || job.error || shareJob.error} />}
         </div>
+        {attending && <BrainstormPanel {...{api,m,me,session}} open={brainstorming} onCount={setNoteCount}
+          minimize={()=>showNotes(false)} flushRef={flushNotes}/>}
       </main>
       {transcription && <LiveCaptions key={transcription.id} api={api} run={transcription}/>}
       {!(visual.source === 'screen' && (desktop || toolsHidden)) && <footer className="call-controls">

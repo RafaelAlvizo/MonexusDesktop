@@ -205,3 +205,32 @@ body:has(.call-overlay) .quick-actions{z-index:1600;}
 .call-settings-body .background-choices button {border-radius:10px}
 .call-settings-body h4 {color:var(--accent);letter-spacing:.02em}
 .call-settings-body input[type=range] {width:100%;accent-color:var(--accent)}
+
+.call-main.with-brainstorm {grid-template-columns:minmax(0,1fr) clamp(336px,30vw,430px);}
+.brain-toggle,.brain-head,.brain-compose > div {display:flex;align-items:center;gap:8px;}
+.brain-toggle {border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:10px;padding:7px 10px;font-weight:600;cursor:pointer;}
+.brain-toggle:hover,.brain-toggle[aria-expanded=true] {background:var(--tint);color:var(--accent);}
+.brain-toggle b {font-size:11px;border-radius:10px;background:var(--accent);color:var(--paper);padding:2px 6px;}
+.brain-panel {grid-column:2;grid-row:1;min-height:0;min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg);color:var(--ink);border-left:1px solid var(--line);font-size:14px;}
+.brain-panel.maximized {grid-column:1/-1;z-index:4;}
+.brain-panel.maximized > * {padding-inline:max(16px,calc((100% - 820px)/2));}
+.brain-head,.brain-compose {background:var(--paper);padding:12px 14px;}
+.brain-head {border-bottom:1px solid var(--line);}
+.brain-head > svg {color:var(--accent);}
+.brain-head strong {margin-right:auto;}
+.brain-compose {border-top:1px solid var(--line);max-height:40vh;overflow:auto;}
+.brain-compose > div {justify-content:space-between;}
+.brain-compose textarea,.brain-compose select {border-radius:9px;border:1px solid var(--line);padding:8px;background:var(--bg);color:var(--ink);font:inherit;}
+.brain-compose textarea {width:100%;margin:10px 0;line-height:1.4;resize:vertical;max-height:20vh;}
+.brain-compose select {font-size:13px;font-weight:600;}
+.brain-compose small,.brain-empty {color:var(--dim);}
+.brain-compose .btn {white-space:nowrap;}
+.brain-empty {margin:12% auto 0;max-width:32ch;text-align:center;line-height:1.5;}
+.brain-empty svg {color:var(--accent);}
+.brain-empty h3 {font-size:16px;color:var(--ink);margin:8px 0;}
+@media(max-width:760px) {
+  .call-main.with-brainstorm {grid-template-columns:minmax(0,1fr);}
+  .brain-panel {grid-column:1;justify-self:end;width:min(100%,360px);z-index:4;}
+  .brain-panel.maximized {width:100%;}
+  .brain-toggle span {display:none;}
+}

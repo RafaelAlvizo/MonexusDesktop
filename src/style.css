@@ -2280,3 +2280,19 @@ input::placeholder,textarea::placeholder {color:var(--dim);opacity:1;}
 .git-delta {flex-wrap:wrap; gap:4px}
 .git-delta span {font-size:11px;gap:2px;white-space:nowrap}
 .git-delta span + span {background:var(--lane);color:var(--dim)}
+
+.brain-list {min-height:0;overflow:auto;padding:14px;scrollbar-gutter:stable;}
+.form-body.brain-list {max-height:65dvh;min-height:8rem;}
+.brain-card {border:1px solid var(--line);border-radius:12px;background:var(--paper);padding:10px 13px 13px;min-width:0;}
+.brain-card + .brain-card {margin-top:10px;}
+.brain-card > div,.brain-card b {display:flex;align-items:center;gap:6px;font-size:12px;}
+.brain-card > div {color:var(--dim);}
+.brain-card b {border-radius:6px;background:var(--tint);color:var(--accent);padding:4px 7px;white-space:nowrap;}
+.brain-card.objective b {color:light-dark(#33559d,#accaff);background:light-dark(#e9effc,#233954);}
+.brain-card.key b {color:light-dark(#885610,#ffcf89);background:light-dark(#fff2d8,#503a23);}
+.brain-card.decision b {color:light-dark(#71429e,#d3b1ff);background:light-dark(#f3ebfc,#3c2f50);}
+.brain-card span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto;}
+.brain-card time {white-space:nowrap;font-size:11px;}
+.brain-card p {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;margin:6px 0 0;color:var(--ink);user-select:text;}
+.transcript-open span {overflow-wrap:anywhere;min-width:0;}
+.transcript-archive .agenda-item > button:not(.transcript-open) {flex:none;}

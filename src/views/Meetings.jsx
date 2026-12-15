@@ -24,6 +24,7 @@ import { desktop, nativeAction, reserveCallWindow } from '../native.mjs';
 import { usePresentationPrivacy } from '../sharePrivacy.mjs';
 import Call from './Call.jsx';
 import Recordings from './Recordings.jsx';
+import { BrainstormArchive } from './Brainstorm.jsx';
 import { TranscriptArchive } from './Transcriptions.jsx';
 import { getMeetingRingtone, ringtoneVolume, meetingSoundEnabled, ringMeeting } from '../meetingAudio.mjs';
 import { meetingPreference, rememberMeetingPreference } from '../meetingPreferences.mjs';
@@ -582,8 +583,9 @@ export default function Meetings({
             </div>
           </div>
           {hub && <div ref={setRecordSlot}/>}
-          {hub && <Tabs values={['Upcoming', 'History','Transcriptions']} value={listing} onChange={setListing} />}
-          {archive ? <TranscriptArchive {...{api,me,now}}/> : <>
+          {hub && <Tabs values={['Upcoming', 'History','Transcriptions','Brainstorming']} value={listing} onChange={setListing} />}
+          {archive ? <TranscriptArchive {...{api,me,now,rooms}}/> :
+            hub && listing==='Brainstorming' ? <BrainstormArchive {...{api,me,now,rooms}}/> : <>
           {!history && current.length > 0 && (
             <div className="live-meetings">
               <b className="live-heading"><Video size={19}/> Live now</b>

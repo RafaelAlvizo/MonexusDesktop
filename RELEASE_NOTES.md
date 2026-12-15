@@ -1,16 +1,10 @@
-## Meeting transcriptions
+## Live brainstorming
 
-- In a call, open Transcription and choose English, Spanish or Auto. Auto checks each phrase for English or Spanish.
-- Follow captions by speaker. A larger on-device speech model handles quiet voices and marks unclear speech as (inaudible).
-- Open Meetings → Transcriptions to review or download the shared file.
+- Open Brainstorming in a call to share objectives, ideas, key points and decisions as you type. Everyone in the call can contribute at once.
+- Choose Finish note to start another entry. Minimize the panel to focus on the call or maximize it to review notes together.
 
-## Ticket sprints
+## Meeting archives
 
-- Board admins can turn on sprints in Board settings → General and choose the column that counts as complete.
-- Select New sprint on the board to set a one- or two-week goal and list deliverables. Assign tickets in Workflow → Sprint.
-- Filter the board by sprint. Open View sprint to check off deliverables and see ticket progress. Admins can close a sprint to record whether the team reached its goal.
-
-## GitHub
-
-- Open Resources → GitHub above Notes to select a repository or enter its GitHub URL. Use Connect GitHub for private repositories.
-- Find a branch, see the latest commit and compare how many commits it is ahead or behind. The view is read-only.
+- After the call, invited members can open Meetings → Brainstorming next to Transcriptions to read or download the notes.
+- Right-click a note to copy it or delete your own entry. Meeting moderators can remove individual notes or clear the full set.
+- Right-click a finished transcription to open or download it. The creator, host or an administrator with access can delete it for all recipients.

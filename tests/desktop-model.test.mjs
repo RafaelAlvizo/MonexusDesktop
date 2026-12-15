@@ -650,3 +650,50 @@ test('GitHub reads only repository paths and compares branch tips against the se
   assert.equal((await reader.details('org/name','aaa','aaa')).behind,0);
   assert.equal(paths.length,3);
 });
+
+test('live meeting drafts coalesce while saving and preserve the last acknowledged revision', async () => {
+  const { noteWriter } = await import('../src/brainstorm.mjs');
+  const sent = [];
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const writer = noteWriter(async note => {
+    sent.push(note);
+    if (sent.length === 1) await slow;
+    return {rev: sent.length * 2};
+  }, () => {});
+  const base = {id:'a',rev:0};
+  writer.write({...base,text:'Unsent'});
+  writer.write({...base,text:''});
+  await writer.flush();
+  assert.equal(sent.length,0);
+  writer.write({...base,text:'One'});
+  const pending = writer.flush();
+  await Promise.resolve();
+  writer.write({...base,text:'One tw'});
+  writer.write({...base,text:'One two'});
+  release();
+  await pending;
+  writer.write({...base,text:'One two three'});
+  await writer.flush();
+  writer.reset();
+  writer.write({id:'b',rev:7,text:'Edit'});
+  await writer.flush();
+  assert.deepEqual(sent.map(n=>[n.rev,n.text]), [[0,'One'],[2,'One two'],[4,'One two three'],[7,'Edit']]);
+  writer.dispose();
+});
+
+test('a failed save leaves the draft available for a retry', async () => {
+  const { noteWriter } = await import('../src/brainstorm.mjs');
+  let count = 0, last;
+  const writer = noteWriter(async note => {
+    if (!count++) throw Error('offline');
+    assert.equal(note.text,'Keep this');
+    return {rev:1};
+  }, state => {last=state});
+  writer.write({id:'a',rev:0,text:'Keep this'});
+  await assert.rejects(writer.flush(), /offline/);
+  assert.equal(last.error,'offline');
+  await writer.flush();
+  assert.equal(last.saved,true);
+  writer.dispose();
+});
