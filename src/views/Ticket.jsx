@@ -251,6 +251,7 @@ export default function Ticket({
   api,
   board,
   initial,
+  defaultSprint,
   column,
   members,
   me,
@@ -263,6 +264,7 @@ export default function Ticket({
   const [tab, setTab] = useState('Details'),
     [vals, setVals] = useState(() => ({ ...t?.values, ...(t?.values.assignee && board.fields.some(f =>
       f.key === 'assignee' && f.kind === 'person') && {assignee:ticketAssignees(t)}) })),
+    [sprint, setSprint] = useState(t?.sprint ?? defaultSprint ?? ''),
     [status, move] = useState(t?.column || column),
     [parent, setParent] = useState(t?.parent || ''),
     [links, setLinks] = useState(t?.links || []),
@@ -280,7 +282,7 @@ export default function Ticket({
   const identity = useRef(initial?.id || newId('t'));
   const saved = useRef(initial);
   const queue = useRef(Promise.resolve());
-  const draft = {values:vals,column:status,parent,links};
+  const draft = {values:vals,column:status,parent,links,sprint};
   const signature = JSON.stringify(draft);
   const latest = useRef(draft);
   latest.current = draft;
@@ -403,6 +405,13 @@ export default function Ticket({
                     ))}
                   </select>
                 </Label>
+                {board.features.sprints && <Label name="Sprint">
+                  <select disabled={!canEdit} value={sprint} onChange={e => setSprint(e.target.value)}>
+                    <option value="">No sprint</option>
+                    {board.sprints?.filter(s => !s.closedAt || s.id === t?.sprint).map(s =>
+                      <option disabled={!!s.closedAt} key={s.id} value={s.id}>{s.name} · {s.closedAt ? 'Closed' : s.start + ' – ' + s.end}</option>)}
+                  </select>
+                </Label>}
                 {board.features.parents && (
                   <Label name="Parent ticket">
                     <select

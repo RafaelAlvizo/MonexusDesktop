@@ -8,7 +8,7 @@ import {
   MessagesSquare,
   Inbox,
   BookOpen,
-  NotebookPen,
+  NotebookPen, Github,
   CalendarCheck, ClipboardList,
   CalendarDays,
   Phone,
@@ -64,6 +64,7 @@ const Admin = lazy(() => import('./views/Admin.jsx')),
   TeamForm = lazy(() => import('./views/TeamForm.jsx')),
   Eod = lazy(() => import('./views/Eod.jsx')),
   Canvas = lazy(() => import('./views/Canvas.jsx')),
+  GitHubResource = lazy(() => import('./views/GitHub.jsx')),
   Notes = lazy(() => import('./views/Notes.jsx')),
   Resources = lazy(() => import('./views/Resources.jsx')),
   Preferences = lazy(() => import('./views/Preferences.jsx')),
@@ -73,6 +74,7 @@ const nav = [
   ['dashboard', 'Dashboard', LayoutDashboard],
   ['channels', 'Channels', MessagesSquare],
   ['inbox', 'Inbox', Inbox],
+  ['github', 'GitHub', Github],
   ['notes', 'Notes', NotebookPen],
   ['meetings', 'Meetings', Phone],
   ['calendar', 'Calendar', CalendarDays],
@@ -86,7 +88,7 @@ const nav = [
   ['eod', 'EOD', CalendarCheck],
   ['plugins', 'Plugin library', Puzzle],
 ];
-const rememberedViews = new Set(['boards','directory','settings','admin','inbox','plugins','figma','canvas','notes','vault','docs','drive','links']);
+const rememberedViews = new Set(['boards','directory','settings','admin','inbox','plugins','figma','canvas','github','notes','vault','docs','drive','links']);
 const windowViews = new Set(['notes', 'meetings', 'docs', 'drive', 'vault', 'channels']);
 const windowParams = new URLSearchParams(location.search);
 const detached = windowViews.has(windowParams.get('window')) && windowParams.get('window');
@@ -584,6 +586,7 @@ function App({ showRelease, showBuddy }) {
       : view === 'admin'
         ? 'Administration'
         : 'Settings');
+  const githubSession = React.useMemo(() => ({}), [api]);
   const resources = navigateOrder.sorted(
     nav.slice(3),
     'Resources',
@@ -831,6 +834,8 @@ function App({ showRelease, showBuddy }) {
             <FigmaResource {...shared} />
           ) : place === 'canvas' ? (
             <Canvas key={sharedItem} {...shared} initialId={sharedItem} />
+          ) : place === 'github' ? (
+            <GitHubResource key={api.uid} api={api} me={me} session={githubSession}/>
           ) : place === 'notes' ? (
             <Notes {...shared} key={sharedItem} initialNote={sharedItem || (detached && windowParams.get('note'))}
               singleNote={detached === 'notes' && !!windowParams.get('note')}

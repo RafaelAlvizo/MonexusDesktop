@@ -593,3 +593,60 @@ test('voice detects stalled packets on either side, respects mute and limits res
   await advance(30000);
   assert.equal(sent.length,2);
 });
+
+import { sprintEnd, sprintProgress, cleanConfig } from '../functions/core/model.mjs';
+import { captionText, speechDecoder } from '../src/speechDecoder.mjs';
+import { repositoryName, githubReader } from '../src/github.mjs';
+
+test('sprints are opt-in, keep legacy settings and count inclusive weeks', () => {
+  const config = boardTemplate();
+  assert.equal(cleanConfig(config).features.sprints,false);
+  const enabled = cleanConfig({...config,features:{...config.features,sprints:true}});
+  assert.equal(cleanConfig(config,enabled).features.sprints,true);
+  assert.throws(()=>cleanConfig({...enabled,sprintFinish:'backlog'}));
+  assert.equal(sprintEnd('2028-02-24',1),'2028-03-01');
+  assert.equal(sprintEnd('2026-12-28',2),'2027-01-10');
+  assert.equal(sprintEnd('2026-02-29',1),'');
+  assert.equal(sprintEnd('2026-01-01',3),'');
+  assert.deepEqual(sprintProgress({counts:{testing:1,review:3},deliverables:[{done:true},{done:false}]},'review'),
+    {tickets:4,finished:3,delivered:1,total:2});
+});
+
+test('speech decoder selects English or Spanish and rejects low-confidence or repetitive captions',()=>{
+  const config={lang_to_id:{'<|en|>':1,'<|es|>':2},task_to_id:{transcribe:3},no_timestamps_token_id:4,
+    decoder_start_token_id:0,begin_suppress_tokens:[],eos_token_id:5};
+  for(const [language,expected] of [['auto',2],['english',1],['spanish',2]]) {
+    const {options,scores}=speechDecoder(config,language);
+    for(const [i,token] of [expected,3,4,0].entries()) {
+      const data=Float32Array.from(i===3?[15,1,1,1,1,1]:[0,1,4,2,9,0]);
+      options.logits_processor[0]([Array(i+1)],{data});
+      assert.equal(data.indexOf(Math.max(...data)),token);
+    }
+    assert.equal(scores.length,1);
+    assert.equal(captionText(' ¿Qué tal? ',scores,1),'¿Qué tal?');
+  }
+  for(const bad of ['','(Music)','Thanks for watching!','go now go now go now go now','字幕'])
+    assert.equal(captionText(bad,[-0.01],5),'(inaudible)');
+  assert.equal(captionText('Not clear',[-2,-1],3),'(inaudible)');
+});
+
+test('GitHub reads only repository paths and compares branch tips against the selected base',async t=>{
+  assert.equal(repositoryName('https://github.com/example/my.repo.git'),'example/my.repo');
+  for(const input of ['https://example.com/org/repo','org/..','org/name?foo','org/name/tree/main'])
+    assert.equal(repositoryName(input),'');
+  const paths=[];
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    assert.equal(options.method ?? 'GET','GET');
+    assert.equal(options.redirect,'error');
+    assert.equal(new URL(url).origin,'https://api.github.com');
+    paths.push(new URL(url).pathname);
+    return Response.json(url.includes('compare')?{ahead_by:3,behind_by:5}:{commit:{message:'Latest\nDetails'}});
+  });
+  const reader=githubReader('',new AbortController().signal);
+  const info=await reader.details('org/name','aaa','bbb');
+  assert.equal(info.title,'Latest');
+  assert.equal(info.ahead,3);assert.equal(info.behind,5);
+  assert.ok(paths.includes('/repos/org/name/compare/aaa...bbb'));
+  assert.equal((await reader.details('org/name','aaa','aaa')).behind,0);
+  assert.equal(paths.length,3);
+});

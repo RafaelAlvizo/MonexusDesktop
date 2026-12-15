@@ -216,6 +216,26 @@ async function verifyTicketAndPasswordChanges({owner,member,outside,t,m,o,use,de
   assert.deepEqual((await columnTickets('doing')).map(t=>t.id),['first','second']);
   await denied(m,'list_tickets',{board:orderBoard,column:'backlog'});
   await denied(o,'save_ticket',{board:orderBoard,id:'first',rev:5,after:'second'});
+  const current = await use(t,'get_board',{board:orderBoard});
+  const plan = {board:orderBoard,id:'launch',name:'Launch',start:'2026-12-28',weeks:1,
+    goal:'Ready for review',deliverables:[{id:'check',title:'Review'}]};
+  const act = (token,action,parameters) => use(token,'workspace_action',{action,parameters});
+  await denied(t,'workspace_action',{action:'board.sprint',parameters:plan});
+  await use(t,'update_board',{board:orderBoard,rev:current.rev,members:current.members,
+    config:{...current,features:{...current.features,sprints:true}}});
+  await denied(m,'workspace_action',{action:'board.sprint',parameters:plan});
+  assert.equal((await act(t,'board.sprint',plan)).end,'2027-01-03');
+  assert.equal((await save({id:'second',rev:2,sprint:plan.id})).sprint,plan.id);
+  assert.equal((await save({id:'second',rev:3,column:'done'})).sprint,plan.id);
+  const change = {board:orderBoard,id:plan.id,rev:1,item:'check',done:true};
+  await act(m,'board.deliverable',change);
+  await denied(m,'workspace_action',{action:'board.deliverable',parameters:change});
+  const closed = await act(t,'board.closeSprint',{board:orderBoard,id:plan.id,rev:2});
+  assert.equal(closed.reached,true);
+  assert.deepEqual(closed.result,{finished:1,tickets:1,delivered:1,total:1});
+  await denied(m,'save_ticket',{board:orderBoard,id:'first',rev:5,sprint:plan.id});
+  assert.equal((await save({id:'second',rev:4,sprint:''})).sprint,undefined);
+  assert.deepEqual((await use(m,'get_board',{board:orderBoard})).sprints[0],closed);
   const {dispatch} = await import('../functions/mcp/webhooks.mjs');
   const hook = await use(m,'register_webhook',{url:'https://example.com/board-check',events:['ticket.updated']});
   const event = {id:orderBoard+'_update',time:new Date(Date.now()+1000).toISOString(),

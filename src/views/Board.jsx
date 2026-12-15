@@ -40,6 +40,7 @@ import {
   humanError,
   useJob,
 } from '../ui.jsx';
+import Sprints from "./Sprints.jsx";
 const Ticket = lazy(() => import('./Ticket.jsx')),
   Config = lazy(() => import('./BoardConfig.jsx'));
 function TicketCard({ t, board, members, open, menu, marker, start, floating }) {
@@ -71,6 +72,7 @@ function TicketCard({ t, board, members, open, menu, marker, start, floating }) 
       </div>
       <h3>{t.values.title}</h3>
       <div className="card-tags">
+        {board.features.sprints && t.sprint && <span className="chip sprint-chip">{board.sprints?.find(s=>s.id===t.sprint)?.name}</span>}
         {fields
           .filter(
             (f) =>
@@ -174,6 +176,8 @@ export default function Board({
       isAdmin(me) && {label:'Delete ticket',run:()=>setDeleting({board:board.id,t})},
     ]);
   }
+  const [sprintFilter, selectSprint] = useState('');
+  const planning = board?.features?.sprints;
   const [backlog, showBacklog] = useState(false);
   const [viewers, setViewers] = useState([]);
   useEffect(
@@ -259,7 +263,8 @@ export default function Board({
       ),
     );
   }, [board?.rev]);
-  const filtering=!!(priority || person || due || Object.values(fields).some(Boolean));
+  const sprint = planning && !backlog ? sprintFilter : '';
+  const filtering=!!(sprint || priority || person || due || Object.values(fields).some(Boolean));
   let ordered=tickets;
   if(pending) {
     const source=tickets.find(t=>t.id===pending.id);
@@ -291,6 +296,7 @@ export default function Board({
             ? t.values[key].includes(value)
             : t.values[key] === value),
       ) &&
+      (!sprint || (sprint === '*' ? !t.sprint : t.sprint === sprint)) &&
       (!priority || t.values.priority === priority) &&
       (!due ||
         (due === 'unset'
@@ -438,6 +444,7 @@ export default function Board({
               {total} ticket{total !== 1 ? 's' : ''}
             </span>
           </div>
+          {planning && !backlog && <Sprints {...{board,role,api,sprint,selectSprint}} today={day(today)} />}
           <div className="board-toolbar">
             {!(backlog && isAdmin(me)) && <div className="view-switch">
               <button
@@ -554,6 +561,7 @@ export default function Board({
                 className="text-btn"
                 onClick={() => {
                   setDue('');
+                  selectSprint('');
                   setFields({});
                   setPerson('');
                   setPriority('');
@@ -620,6 +628,7 @@ export default function Board({
                   <tr>
                     <th>Ticket</th>
                     <th>Column</th>
+                    {planning && <th>Sprint</th>}
                     {board.fields
                       .filter((f) => f.key !== 'title' && f.enabled && f.card)
                       .map((f) => (
@@ -640,6 +649,7 @@ export default function Board({
                         </button>
                       </td>
                       <td>{stages.find((c) => c.id === t.column)?.name}</td>
+                      {planning && <td>{board.sprints?.find(s=>s.id===t.sprint)?.name || '—'}</td>}
                       {board.fields
                         .filter((f) => f.key !== 'title' && f.enabled && f.card)
                         .map((f) => (
@@ -706,6 +716,7 @@ export default function Board({
           <Ticket
             {...{ api, board, members, me, tickets, shareReference }}
             initial={ticket.t}
+            defaultSprint={ticket.t ? '' : board.sprints?.find(s => s.id===sprint && !s.closedAt)?.id}
             column={ticket.column}
             onClose={() => edit(null)}
             onOpen={(t) => edit({ t })}

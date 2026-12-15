@@ -16,7 +16,7 @@ async function retry(job) {
   }
 }
 
-// A call can also receive individual audio streams from people using older clients.
+// The relay keeps a separate capture and queue for each speaker.
 // Run one model per window and serialize inference across those independent streams.
 let sharedModel;
 function acquireModel() {
@@ -37,7 +37,7 @@ function acquireModel() {
         pending = { resolve, reject };
         const timeout = setTimeout(
           () => terminate(new Error('Speech recognition timed out on this device.')),
-          60000,
+          message.load ? 120000 : 60000,
         );
         pending.resolve = (value) => {
           clearTimeout(timeout);
@@ -86,7 +86,7 @@ function acquireModel() {
   return sharedModel;
 }
 
-export function liveSpeech(api, room, session, run, speaker, report) {
+export function liveSpeech(api, room, session, run, speaker, report, fallback = report) {
   const args = { room, session, run: run.id, speaker };
   let model,
     detach,
@@ -96,9 +96,11 @@ export function liveSpeech(api, room, session, run, speaker, report) {
     broken = false;
   function begin() {
     if (broken || outstanding >= 18) {
-      if (!broken) report('Speech recognition is behind on this device. Some speech may be missing.');
+      if (!broken) fallback('Speech recognition is behind on this device. Some speech may be missing.');
       return {};
     }
+    if (outstanding === 3 && run.multiTrack && speaker !== run.relay)
+      fallback('Speech recognition is catching up. Switching to individual microphones.');
     const line = newId('line');
     const accepted = retry(() => api.command('transcript.begin', { ...args, line })).then(
       () => true,
@@ -115,9 +117,11 @@ export function liveSpeech(api, room, session, run, speaker, report) {
     tail = tail
       .then(async () => {
         if (!(await accepted)) return;
-        let text = '';
+        let text = samples ? '(inaudible)' : '';
         try {
           if (samples && !broken) text = (await model.recognize(line, samples, run.language)).text;
+        } catch (error) {
+          if (!stopping) fallback(error.message);
         } finally {
           await retry(() => api.command('transcript.finish', { ...args, line, text }));
         }
@@ -137,12 +141,12 @@ export function liveSpeech(api, room, session, run, speaker, report) {
           model = acquireModel();
           model.ready.catch((error) => {
             broken = true;
-            if (!stopping) report(error.message);
+            if (!stopping) fallback(error.message);
           });
         }
         detach = speechCapture(context, track, begin, segment);
       } catch (error) {
-        report(error.message);
+        fallback(error.message);
       }
     },
     stop() {

@@ -40,7 +40,9 @@ export function useNavigationOrder(api, tell) {
       .catch(tell);
   }
   function sorted(items, group, getId) {
-    const ids = order[group] || [];
+    const ids = [...(order[group] || [])];
+    if (group === 'Resources' && !ids.includes('github') && ids.includes('notes'))
+      ids.splice(ids.indexOf('notes'), 0, 'github');
     const rank = (x) =>
       ids.includes(getId(x)) ? ids.indexOf(getId(x)) : Infinity;
     return [...items].sort((a, b) => rank(a) - rank(b));

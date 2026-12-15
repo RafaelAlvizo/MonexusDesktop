@@ -1,6 +1,6 @@
 {
   "name": "Monexus Workspace",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "transport": "streamable-http",
   "endpoint": "https://us-central1-monexus-main-db.cloudfunctions.net/assistantMcp",
   "authentication": "Bearer personal access token",
@@ -39,6 +39,9 @@
     "board.create": "boards.write",
     "board.save": "boards.write",
     "board.delete": "boards.write",
+    "board.sprint": "boards.write",
+    "board.deliverable": "boards.write",
+    "board.closeSprint": "boards.write",
     "ticket.save": "boards.write",
     "ticket.delete": "boards.write",
     "ticket.detail": "boards.read",
@@ -355,6 +358,9 @@
               "board.create",
               "board.save",
               "board.delete",
+              "board.sprint",
+              "board.deliverable",
+              "board.closeSprint",
               "ticket.save",
               "ticket.delete",
               "ticket.detail",
@@ -636,7 +642,7 @@
     },
     {
       "name": "save_ticket",
-      "description": "Create or edit a ticket. Edits require the current revision. Pass assignees as a complete list of board member IDs, or [] to clear. Use before or after with a ticket ID in the destination column to order cards. Omitted fields are preserved.",
+      "description": "Create or edit a ticket. Edits require the current revision. Pass assignees as a complete list of board member IDs, or [] to clear. Use before or after with a ticket ID in the destination column to order cards. Set sprint to an open sprint ID or an empty string to clear. Omitted fields are preserved.",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -663,6 +669,9 @@
             "maximum": 9007199254740991
           },
           "column": {
+            "type": "string"
+          },
+          "sprint": {
             "type": "string"
           },
           "assignees": {
@@ -739,7 +748,7 @@
     },
     {
       "name": "get_board",
-      "description": "Read board configuration, membership and revision before editing.",
+      "description": "Read board configuration, sprints, membership and revision before editing.",
       "inputSchema": {
         "type": "object",
         "required": [

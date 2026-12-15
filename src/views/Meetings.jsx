@@ -463,7 +463,7 @@ export default function Meetings({
     const previousSession = sessionStorage.getItem(sessionKey);
     const session = crypto.randomUUID();
     try {
-      const result = await api.command('meeting.join', { id: m.id, session, previousSession, speechClient:true });
+      const result = await api.command('meeting.join', { id: m.id, session, previousSession, speechClient:true, speechRelay:true });
       sessionStorage.setItem(sessionKey, session);
       localStorage.setItem(inviteKey(m), '1');
       setInvite(null);

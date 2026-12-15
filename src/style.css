@@ -2240,3 +2240,43 @@ input::placeholder,textarea::placeholder {color:var(--dim);opacity:1;}
   .scheduler-form .form-body {padding:14px}
   .scheduler-form .repeat-days>div {gap:3px}
 }
+
+.sprint-bar,.sprint-summary,.sprint-preview,.git-tools,.git-delta,.git-delta span,.git-link {
+  display:flex; align-items:center; gap:10px; min-width:0;
+}
+.sprint-bar { margin:0 30px 16px; padding:10px 12px; border:1px solid var(--line); background:var(--paper); border-radius:12px; color:var(--accent); flex-wrap:wrap }
+.sprint-bar select {max-width:210px;width:auto}
+.sprint-preview {flex:1 1 260px; text-align:left; flex-wrap:wrap; color:var(--ink); padding:4px; border-radius:6px}
+.sprint-preview:hover {background:var(--hover)}
+.sprint-preview strong {max-width:190px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.sprint-summary {font-size:12px; color:var(--dim); flex-wrap:wrap; gap:6px}
+.sprint-summary span,.sprint-chip,.git-delta span {padding:4px 7px; border-radius:6px; background:var(--tint); color:var(--accent); font-weight:600}
+.sprint-summary progress {width:75px;height:10px;accent-color:var(--accent)}
+.sprint-help {color:var(--dim);font-size:12px;line-height:1.5;margin:6px 0 12px}
+.sprint-detail {overflow-wrap:anywhere}
+.sprint-detail p {white-space:pre-wrap;line-height:1.6}
+.sprint-input input {flex:1;min-width:0}
+.sprint-chip {overflow-wrap:anywhere;max-width:100%}
+.git-page {container-type:inline-size}
+.git-tools {align-items:flex-end; flex-wrap:wrap; margin-bottom:20px}
+.git-tools .label {flex:1 1 210px; min-width:0}
+.git-tools select,.git-tools input {width:100%; min-width:0}
+.git-empty,.git-repo {padding:22px; border:1px solid var(--line); border-radius:14px; background:var(--paper); box-shadow:var(--shadow); overflow-wrap:anywhere}
+.git-empty {padding:64px 20px;text-align:center;color:var(--dim)}
+.git-empty h2,.git-repo h2 {color:var(--ink);margin:6px 0 0}
+.git-repo header {align-items:center}
+.git-repo .git-tools:last-child {align-items:center;justify-content:flex-end;margin:12px 0 0}
+.git-table {overflow:auto}
+.git-table table {table-layout:fixed; width:100%;min-width:580px}
+.git-table th:first-child {width:25%}
+.git-table th:nth-child(2) {width:29%}
+.git-table th {white-space:normal}
+.git-table td {white-space:normal;overflow-wrap:anywhere}
+.git-table small {display:block;margin-top:5px;color:var(--dim)}
+.git-link {text-align:left; color:var(--ink); font-weight:550; line-height:1.45; padding:0; gap:6px; max-width:100%; overflow-wrap:anywhere}
+.git-link:hover {text-decoration:underline;color:var(--accent)}
+.git-link svg {flex:none;color:var(--dim)}
+.git-link code {color:var(--accent);flex:none;white-space:nowrap}
+.git-delta {flex-wrap:wrap; gap:4px}
+.git-delta span {font-size:11px;gap:2px;white-space:nowrap}
+.git-delta span + span {background:var(--lane);color:var(--dim)}

@@ -222,7 +222,18 @@ export default function BoardConfig({ api, board, me, members, onClose, onSaved,
                 </>
               )}
               <h3>Ticket features</h3>
-              {Object.entries(cfg.features).map(([k, v]) => (
+              <Check checked={!!cfg.features.sprints} onChange={e => patch({
+                features: {...cfg.features, sprints:e.target.checked},
+                sprintFinish: cfg.columns.some(c => c.id === (cfg.sprintFinish || 'done')) ? cfg.sprintFinish || 'done' : '',
+              })}>Enable sprints</Check>
+              <p className="sprint-help">Plan one or two weeks of work and track deliverables. Turning this off hides sprints and keeps your plans and ticket assignments.</p>
+              {cfg.features.sprints && <Label name="Completed sprint tickets">
+                <select value={cfg.columns.some(c=>c.id===(cfg.sprintFinish ?? 'done')) ? cfg.sprintFinish ?? 'done' : ''} onChange={e => patch({sprintFinish:e.target.value})}>
+                  <option value="" disabled>Choose a column</option>
+                  {cfg.columns.filter(c => !['pause','backlog'].includes(c.id)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </Label>}
+              {Object.entries(cfg.features).filter(([k]) => k !== 'sprints').map(([k, v]) => (
                 <Check
                   key={k}
                   checked={v}

@@ -392,6 +392,13 @@ export function cleanConfig(input, previous) {
       input.features?.[k] === true,
     ]),
   );
+  const enabled = input.features?.sprints ?? previous?.features?.sprints ?? false;
+  check(typeof enabled === 'boolean', 'Choose whether to enable sprints.');
+  cfg.features.sprints = enabled;
+  cfg.sprintFinish = input.sprintFinish ?? previous?.sprintFinish ?? 'done';
+  if (enabled) check(cfg.columns.some(c => c.id === cfg.sprintFinish && !['pause','backlog'].includes(c.id)),
+    'Choose the column for completed sprint tickets.');
+  else if (typeof cfg.sprintFinish !== 'string') cfg.sprintFinish = 'done';
   cfg.policy = Object.fromEntries(
     actions.map((k) => {
       check(roles.includes(input.policy?.[k]), 'Select a role for ' + k + '.');
@@ -399,6 +406,22 @@ export function cleanConfig(input, previous) {
     }),
   );
   return cfg;
+}
+export function sprintEnd(start, weeks) {
+  const date = new Date(start + 'T00:00:00Z');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !Number.isFinite(+date) ||
+      date.toISOString().slice(0,10) !== start || ![1,2].includes(weeks)) return '';
+  date.setUTCDate(date.getUTCDate() + weeks * 7 - 1);
+  return date.toISOString().split('T')[0];
+}
+export function sprintProgress(sprint, finish) {
+  const counts = sprint.counts || {};
+  return {
+    tickets: Object.values(counts).reduce((sum, n) => sum + n, 0),
+    finished: counts[finish] || 0,
+    delivered: sprint.deliverables.filter(item => item.done).length,
+    total: sprint.deliverables.length,
+  };
 }
 export const empty = (value) =>
   value == null || value === '' || (Array.isArray(value) && value.length === 0);

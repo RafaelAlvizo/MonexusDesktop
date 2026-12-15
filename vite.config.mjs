@@ -7,7 +7,7 @@ export default defineConfig(({ mode, command }) => {
   if (command==='build' && JSON.parse(readFileSync(new URL('./public/mcp-manifest.json',import.meta.url))).version !== version)
     throw Error('Update the bundled MCP manifest for desktop '+version+' before building. See UPDATES.md.');
   const connections =
-    "'self' https://*.googleapis.com https://*.cloudfunctions.net https://*.firebaseio.com wss://*.firebaseio.com https://*.firebasedatabase.app wss://*.firebasedatabase.app" +
+    "'self' https://api.github.com https://*.googleapis.com https://*.cloudfunctions.net https://*.firebaseio.com wss://*.firebaseio.com https://*.firebasedatabase.app wss://*.firebasedatabase.app" +
     (emulator
       ? ' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*'
       : '');

@@ -10,7 +10,7 @@ export function speechCapture(context, track, onStart, onSegment) {
     length = 0,
     quiet = 0,
     voiced = 0,
-    floor = 0.001;
+    floor = 0.00035;
   let phase = 0,
     sum = 0,
     count = 0;
@@ -22,6 +22,11 @@ export function speechCapture(context, track, onStart, onSegment) {
         pcm.set(frame, offset);
         offset += frame.length;
       }
+      // Bring quiet microphones up to a usable level without clipping transients.
+      let peak = 0;
+      for (const sample of pcm) peak = Math.max(peak, Math.abs(sample));
+      const gain = Math.min(32, 0.85 / Math.max(peak, 0.0001));
+      for (let i = 0; i < pcm.length; i++) pcm[i] *= gain;
       onSegment(start, voiced >= 1600 ? pcm : null);
     }
     frames = [];
@@ -54,11 +59,11 @@ export function speechCapture(context, track, onStart, onSegment) {
     }
     const frame = Float32Array.from(samples);
     const rms = Math.sqrt(energy / Math.max(frame.length, 1));
-    const speech = rms >= Math.max(0.003, floor * 2.8);
+    const speech = rms >= Math.max(0.0008, floor * (start === null ? 2.3 : 1.6));
     if (!speech) floor += 0.025 * (Math.min(rms, 0.012) - floor);
     if (start === null) {
       if (!speech) {
-        pre = [...pre.slice(-4), frame];
+        pre = [...pre.slice(-7), frame];
         return;
       }
       start = onStart();
@@ -72,7 +77,9 @@ export function speechCapture(context, track, onStart, onSegment) {
       quiet = 0;
       voiced += frame.length;
     } else quiet += frame.length;
-    if (quiet >= 7200 || length >= 96000) flush();
+    // A short pause between sentences is useful context, especially for language
+    // detection. Once we have eight seconds, prefer the next word boundary.
+    if (quiet >= 19200 || (length >= 128000 && quiet >= 2400) || length >= 224000) flush();
   };
   source.connect(processor);
   processor.connect(silent);

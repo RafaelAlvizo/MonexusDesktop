@@ -18,6 +18,7 @@ export function useMeetingSpeech({
   active,
   report,
 }) {
+  const fallback = useRef(null);
   const captures = useRef(new Map()),
     draining = useRef(new Set()),
     notify = useRef(report),
@@ -38,18 +39,18 @@ export function useMeetingSpeech({
   }
   useEffect(() => {
     halted.current = false;
+    fallback.current = null;
     return () => {
       drain();
     };
   }, [api, room, session, run?.id]);
   const relayPresent = active.some((p) => p.uid === run?.relay && p.session === run?.relaySession);
-  const needsRelay = !!run && !relayPresent && active.some((p) => !p.speechClient);
+  const needsRelay = !!run && !relayPresent && (run.multiTrack || active.some((p) => !p.speechClient));
   const candidate =
     needsRelay &&
     active
       .filter((p) => p.speechClient)
-      .map((p) => p.uid)
-      .sort()[0];
+      .sort((a,b) => Number(!!b.speechRelay) - Number(!!a.speechRelay) || a.uid.localeCompare(b.uid))[0]?.uid;
   useEffect(() => {
     if (candidate !== uid) return;
     let cancelled = false,
@@ -71,11 +72,25 @@ export function useMeetingSpeech({
   }, [api, room, session, run?.id, run?.relaySession, candidate, uid]);
   useEffect(() => {
     const wanted = new Map();
+    const relay = run?.relay === uid && run.relaySession === session;
+    // If the relay cannot keep up, let participants process their own microphones.
+    function onFailure(message) {
+      notify.current(message);
+      if (!relay || !run.multiTrack || fallback.current === run.id) return;
+      fallback.current = run.id;
+      api.command('transcript.relay', {room, session, run:run.id, local:true}).catch(() => {
+        fallback.current = null;
+      });
+    }
     if (run && context && !halted.current) {
-      if (track || captures.current.has(uid)) wanted.set(uid, track);
-      if (run.relay === uid && run.relaySession === session) {
+      const self = active.find(p => p.uid === uid);
+      // Presenters keep their own microphone separate from shared system sound.
+      if (relay || !relayPresent || !run.multiTrack || !self?.speechRelay || self.sharing) {
+        if (track || captures.current.has(uid)) wanted.set(uid, track);
+      }
+      if (relay) {
         for (const peer of active) {
-          if (peer.uid === uid || peer.speechClient) continue;
+          if (peer.uid === uid || (peer.speechClient && !(run.multiTrack && peer.speechRelay && !peer.sharing))) continue;
           const audio = remote[peer.uid]?.getAudioTracks()[0];
           if (!peer.muted && audio?.readyState === 'live') wanted.set(peer.uid, audio);
           else if (captures.current.has(peer.uid)) wanted.set(peer.uid, null);
@@ -87,7 +102,7 @@ export function useMeetingSpeech({
       let entry = captures.current.get(key);
       if (!entry) {
         entry = {
-          speech: liveSpeech(api, room, session, run, key, (message) => notify.current(message)),
+          speech: liveSpeech(api, room, session, run, key, (message) => notify.current(message), onFailure),
         };
         captures.current.set(key, entry);
       }
@@ -125,25 +140,13 @@ export function TranscriptionSetup({ api, m, session, members, close }) {
         )}
         <Label name="Spoken language">
           <select value={language} onChange={(e) => setLanguage(e.target.value)}>
-            <option value="auto">Detect automatically</option>
-            {[
-              'English',
-              'Spanish',
-              'French',
-              'German',
-              'Italian',
-              'Portuguese',
-              'Japanese',
-              'Chinese',
-            ].map((name) => (
-              <option key={name} value={name.toLowerCase()}>
-                {name}
-              </option>
-            ))}
+            <option value="auto">Auto · English or Spanish</option>
+            <option value="english">English</option>
+            <option value="spanish">Spanish</option>
           </select>
         </Label>
         <small>
-          Everyone in the call can see live captions. Selected recipients can download the text file in
+          Choose one language for a single-language call. Auto checks each phrase. Unclear speech appears as (inaudible). Everyone in the call can see live captions. Selected recipients can download the text file in
           Meetings → Transcriptions.
         </small>
         <ErrorText error={job.error} />
