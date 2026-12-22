@@ -148,6 +148,18 @@ async function verifyTeamChanges({use,denied,rtdb,grant}) {
   await assert.rejects(command(outsider,'meeting.join',join));
   await assert.rejects(command(member,'meeting.decline',{id:room.id,invitationAt:room.start}));
   assert.equal((await action(token,'meeting.join',join)).status,'admitted');
+  const seat = fs.doc('meetings/'+room.id+'/peers/'+member);
+  await seat.update({seen:Date.now()-110000});
+  await assert.rejects(command(member,'meeting.ice',join));
+  await refuse(token,'meeting.pulse',{...join,session:'wrong'});
+  assert.equal(await action(token,'meeting.pulse',{...join,muted:true}),'admitted');
+  assert.equal((await seat.get()).get('muted'),true);
+  await seat.update({seen:Date.now()-310000});
+  await assert.rejects(command(member,'meeting.pulse',join));
+  await seat.update({seen:Date.now()-110000,status:'removed'});
+  await refuse(token,'meeting.pulse',join);
+  await seat.update({seen:Date.now()-110000,status:'admitted'});
+  assert.equal(await command(member,'meeting.pulse',join),'admitted');
   assert(!(await use(token,'list_meetings')).items.some(r=>r.id===room.id));
   assert.deepEqual((await use(adminToken,'get_meeting',{id:room.id})).invited,[admin]);
   const host = {room:room.id,session:'hostSession'}, guest = {room:room.id,session:join.session};

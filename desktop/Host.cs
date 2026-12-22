@@ -424,6 +424,16 @@ internal class WorkspaceWindow : Form {
             if(child.IsDisposed)return;
             var core=content.CoreWebView2;
             ConfigureView(core);
+            if(isCall) {
+                // A minimized WebView can throttle its JavaScript timers.
+                var wake=new System.Windows.Forms.Timer { Interval=10000 };
+                wake.Tick+=(s,e)=>{
+                    if(activeCall && !child.IsDisposed)
+                        core.PostWebMessageAsJson("{\"kind\":\"meeting_wake\"}");
+                };
+                child.FormClosed+=(s,e)=>wake.Dispose();
+                wake.Start();
+            }
             child.Shortcut=action=>core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {kind="meeting_shortcut",action}));
             Action reportPin=()=>core.PostWebMessageAsJson(child.TopMost ?
                 "{\"kind\":\"pin_state\",\"pinned\":true}" : "{\"kind\":\"pin_state\",\"pinned\":false}");

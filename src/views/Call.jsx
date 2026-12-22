@@ -10,13 +10,15 @@ import { Participants, ParticipantMenu, peerVolume } from './Participants.jsx';
 import { protectPresentation } from '../sharePrivacy.mjs';
 import { displayPicker } from '../displayPicker.mjs';
 import { voiceRoom } from '../voice.mjs';
+import { meetingHeartbeat, watchMeetingState } from '../meetingSession.mjs';
 import { callVideo } from '../callVideo.mjs';
 import { CanvasEditor } from './Canvas.jsx';
 import PresentWhiteboard from './PresentWhiteboard.jsx';
 import { prepareAudioRecording, offerRecording, recordingDestination, saveRecording } from '../callRecording.mjs';
 import { prepareBackground, processCamera } from '../cameraEffects.mjs';
 import '../call.css';
-import { meetingSoundEnabled, setMeetingSound } from '../meetingAudio.mjs';
+import { joinChime, meetingSoundEnabled, setMeetingSound } from '../meetingAudio.mjs';
+import { meetingPlayback } from '../meetingPlayback.mjs';
 import { capturePreferredDevice, meetingPreference, rememberMeetingPreference } from '../meetingPreferences.mjs';
 import { desktop, nativeAction } from '../native.mjs';
 
@@ -32,52 +34,41 @@ function Media({ stream }) {
   return <video ref={ref} muted autoPlay playsInline />;
 }
 
-function RoomAudio({ remote, volume, levels, uid }) {
-  const players = useRef(new Map());
-  const [blocked, setBlocked] = useState(false);
+function RoomAudio({ remote, volume, levels, uid, active, context, chime, reconnect, ready, recovering }) {
+  const playback = useRef(null), heard = useRef(new Set());
+  const [blocked, setBlocked] = useState(false), [suspended, setSuspended] = useState(false);
   useEffect(() => {
-    const current = players.current;
-    let live = true;
-    for (const [id, audio] of current) {
-      if (audio.srcObject?.getAudioTracks()[0] !== remote[id]?.getAudioTracks()[0]) {
-        audio.pause(); audio.srcObject = null; current.delete(id);
-      }
-    }
-    for (const [id, stream] of Object.entries(remote)) {
-      const track = stream?.getAudioTracks()[0];
-      if (!track || current.has(id)) continue;
-      const audio = new Audio();
-      audio.srcObject = new MediaStream([track]);
-      current.set(id, audio);
-    }
-    function play() {
-      const attempts = [...current].map(([id, audio]) => {
-        audio.volume = volume * (levels[id] ?? peerVolume(uid, id));
-        return audio.paused ? audio.play() : Promise.resolve();
-      });
-      Promise.allSettled(attempts).then(results => {
-        if (live) setBlocked(results.some(r => r.status === 'rejected' && r.reason?.name === 'NotAllowedError'));
-      });
-    }
-    play();
-    const tracks=[...current.values()].map(audio=>audio.srcObject.getAudioTracks()[0]);
-    for(const track of tracks) track.addEventListener('unmute',play);
-    const retry=setInterval(()=>{if([...current.values()].some(a=>a.paused)) play();},4000);
-    document.addEventListener('click', play);
-    window.addEventListener('focus', play);
-    return () => {
-      live=false;
-      clearInterval(retry);
-      for(const track of tracks) track.removeEventListener('unmute',play);
-      window.removeEventListener('focus',play);
-      document.removeEventListener('click',play);
-    };
-  }, [remote, volume, levels, uid]);
-  useEffect(() => () => {
-    players.current.forEach(audio => { audio.pause(); audio.srcObject = null; });
-    players.current.clear();
+    const players = playback.current = meetingPlayback(setBlocked);
+    return () => players.close();
   }, []);
-  return blocked && <Btn icon={Volume2}>Listen to meeting</Btn>;
+  useEffect(() => {
+    playback.current.sync(remote, id => volume * (levels[id] ?? peerVolume(uid, id)));
+  }, [remote, volume, levels, uid]);
+  useEffect(() => {
+    if (!context) return;
+    const check = () => setSuspended(context.state !== 'running');
+    check();
+    context.addEventListener('statechange', check);
+    return () => context.removeEventListener('statechange', check);
+  }, [context]);
+  useEffect(() => {
+    if (!context || !active.some(row => row.uid === uid)) return;
+    // One cue for the initial roster, then one per batch of new admissions.
+    // A heartbeat or the same session recovering is not a new arrival.
+    const arrived = active.some(row => !heard.current.has(row.session));
+    for (const row of active) heard.current.add(row.session);
+    if (arrived && chime) joinChime(context, volume);
+  }, [active, uid, context, chime, volume]);
+  const needsAudio = blocked || suspended || !volume || !ready;
+  const label = needsAudio ? 'Connect audio' : 'Reconnect audio';
+  return <button type="button" className="connect-audio" data-alert={needsAudio || recovering || undefined}
+    aria-label={label} title={label + ' without leaving the meeting'} onClick={() => {
+      context?.resume().catch(() => {});
+      playback.current.reconnect();
+      reconnect(!needsAudio);
+    }}>
+    <Volume2 size={16}/><span>{recovering && !needsAudio ? 'Reconnecting…' : label}</span>
+  </button>;
 }
 function Participant({ person, name, self, stream, visual, source, muted, state, context, mirror, onActions }) {
   const [speaking, setSpeaking] = useState(false);
@@ -101,6 +92,7 @@ function Participant({ person, name, self, stream, visual, source, muted, state,
     return () => { clearInterval(timer); source.disconnect(); meter.disconnect(); };
   }, [track, muted, context]);
   const talking = speaking && !muted;
+  const recovering = !self && ['failed','disconnected','reconnecting'].includes(state);
   return <div className={'call-tile' + (talking ? ' speaking' : '')} data-source={source || 'off'}
     onContextMenu={onActions && (e => { e.preventDefault(); onActions(e); })}
     data-mirror={self && source === 'camera' && mirror || undefined}>
@@ -109,8 +101,9 @@ function Participant({ person, name, self, stream, visual, source, muted, state,
     <div className="tile-name">
       {muted ? <MicOff size={14} aria-label="Muted"/> : <Mic size={14} aria-label="Microphone on"/>}
       <strong>{name}{self ? ' (you)' : ''}</strong>
-      <small className="tile-status">{talking ? 'Speaking' : muted ? 'Muted' : self || state === 'connected' ? 'Listening' :
-        state === 'failed' ? 'Reconnecting' : 'Connecting'}</small>
+      <small className="tile-status" data-recovering={recovering || undefined}>{!self && state !== 'connected'
+        ? recovering ? 'Reconnecting' : 'Connecting'
+        : talking ? 'Speaking' : muted ? 'Muted' : 'Listening'}</small>
     </div>
   </div>;
 }
@@ -144,6 +137,9 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     [volume, setVolume] = useState(() => Math.max(0, Math.min(1, meetingPreference(me.id, 'volume', 1)))),
     [context, setContext] = useState(null);
   const [noise, setNoise] = useState(() => meetingSoundEnabled(me.id, 'noise'));
+  const [chime, setChime] = useState(() => meetingSoundEnabled(me.id, 'join'));
+  const [attempt, retryAudio] = useState(0);
+  const [signalIssue, setSignalIssue] = useState(false);
   const supportsNoise = !!navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression;
   const [selectedShare, selectShare] = useState('');
   const shareJob = useJob();
@@ -159,7 +155,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   const media = useRef(null),
     voice = useRef(null),
     video = useRef(null),
-    pulses = useRef(Promise.resolve()),
+    pulses = useRef(null),
     alive = useRef(true),
     facts = useRef({ muted: true, sharing: false, camera: false }),
     job = useJob();
@@ -353,15 +349,22 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   const boardOnStage=sharedBoard && (!presenter || stage==='board');
   useEffect(()=>{if(m.whiteboard)setStage('board');},[m.whiteboard?.id,m.whiteboard?.session]);
   const recordingNames=active.filter(x=>x.uid===me.id ? recording : x.recording).map(x=>peerName(x.uid));
+  const [reconnecting, setReconnecting] = useState(false);
   function pulse() {
-    const next = () => alive.current && !leaving.current ? command('pulse', { ...facts.current }) : undefined;
-    pulses.current = pulses.current.catch(() => {}).then(next);
-    return pulses.current;
+    return pulses.current?.update() ?? Promise.resolve();
   }
   useEffect(() => {
     alive.current = true;
-    const off = api.watchRoom(
-      m.id,
+    const heartbeat = pulses.current = meetingHeartbeat(
+      () => !leaving.current && command('pulse', { ...facts.current }),
+      connected => setReconnecting(!connected),
+      e => {
+        if (!leaving.current) exit(e.code === 'functions/permission-denied'
+          ? 'Your meeting session expired or access changed. Join again if you still have access.' : e.message);
+      },
+    );
+    const off = watchMeetingState(
+      (next, error) => api.watchRoom(m.id, next, error),
       (list) => {
         setRows(list);
         const own = list.find((x) => x.uid === me.id);
@@ -372,20 +375,22 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
               : 'Your meeting session has changed.',
           );
       },
-      (e) => fail(e.message),
     );
-    const heartbeat = () => pulse().catch(e => {
-      if (!alive.current || leaving.current) return;
-      if (['functions/permission-denied','functions/failed-precondition','functions/unauthenticated'].includes(e.code)) exit(e.message);
-    });
-    const timer = setInterval(heartbeat, 20000);
-    window.addEventListener('online', heartbeat);
+    const wake = e => { if (e.data?.kind === 'meeting_wake') heartbeat.wake(); };
+    desktop?.addEventListener('message', wake);
+    window.addEventListener('online', heartbeat.update);
+    window.addEventListener('focus', heartbeat.wake);
+    document.addEventListener('visibilitychange', heartbeat.wake);
     return () => {
       alive.current = false;
       off();
-      clearInterval(timer);
+      heartbeat.close();
+      pulses.current = null;
       voice.current?.getTracks().forEach((t) => t.stop());
-      window.removeEventListener('online', heartbeat);
+      desktop?.removeEventListener('message', wake);
+      window.removeEventListener('online', heartbeat.update);
+      window.removeEventListener('focus', heartbeat.wake);
+      document.removeEventListener('visibilitychange', heartbeat.wake);
       if (!leaving.current) command('leave').catch(() => {});
     };
   }, [api, m.id, session]);
@@ -395,8 +400,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   }, [m.ended, m.end, m.removed, now]);
   useEffect(() => {
     if (!admitted) return;
-    let live = true,
-      engine;
+    let live = true, engine, retry;
     (entry.ice?.length ? Promise.resolve(entry.ice) : command('ice'))
       .then((ice) => {
         if (!live) return;
@@ -409,11 +413,12 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
             if (live) setRemote((old) => ({ ...old, [uid]: stream }));
           },
           onState: (uid, status) => {
-            if (live) setStates((old) => ({ ...old, [uid]: status }));
+            if (!live) return;
+            if (status === 'connected') setSignalIssue(false);
+            setStates((old) => ({ ...old, [uid]: status }));
           },
-          onError: (e) => {
-            if (live) fail(e.message);
-          },
+          onError: () => { if (live) setSignalIssue(true); },
+          onListening: () => { if (live) setSignalIssue(false); },
         });
         media.current = engine;
         video.current = callVideo({
@@ -434,13 +439,17 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
           },
           failed: e => { if (live) fail(e.message); },
         });
+        setSignalIssue(false);
         setReady(true);
       })
-      .catch((e) => {
-        if (live) fail(e.message);
+      .catch(() => {
+        if (!live) return;
+        setSignalIssue(true);
+        retry = setTimeout(() => retryAudio(n => n + 1), 5000);
       });
     return () => {
       live = false;
+      clearTimeout(retry);
       video.current?.close();
       routePresentationAudio(null);
       video.current = null;
@@ -448,7 +457,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       setReady(false);
       media.current = null;
     };
-  }, [api, m.id, admitted, session]);
+  }, [api, m.id, admitted, session, attempt]);
   useEffect(() => {
     if (ready) media.current?.sync(active);
   }, [rows, ready, now]);
@@ -472,6 +481,21 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       catch (e) { next.close(); mixer.current = null; throw e; }
     }
     return mixer.current;
+  }
+  function reconnectAudio(rebuild) {
+    const level = volume || 1;
+    if (!volume) {
+      setVolume(level);
+      rememberMeetingPreference(me.id, 'volume', level);
+    }
+    joinChime(audioContext.current, level);
+    pulse();
+    if (!media.current) { retryAudio(n => n + 1); return; }
+    if (rebuild) {
+      // Rewire the existing capture without asking for permission or unmuting.
+      if (speechTrack?.readyState === 'live') mixer.current?.microphone(speechTrack, noise);
+      media.current.reconnect();
+    }
   }
   useEffect(() => {
     if (!ready || m.end != null) return;
@@ -620,6 +644,9 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
         <div className="meeting-identity"><span className="meeting-mark" aria-hidden="true">M</span><h2>{m.title}</h2></div>
         <div className="meeting-info">{visual.source === 'screen' && !desktop && <Btn onClick={() => hideTools(!toolsHidden)}>{toolsHidden ? 'Show controls' : 'Hide controls'}</Btn>}{soundShared && <span className="share-audio-status" role="status">Sharing audio</span>}{recordingNames.length>0 && <span className="recording-indicator" role="status" title={recordingNames.join(', ')}>Recording · {recordingNames.join(', ')}</span>}{attending && <button type="button" className="brain-toggle" aria-label="Brainstorming" aria-expanded={brainstorming}
           onClick={()=>{showSettings(false);showNotes(!brainstorming)}}><Lightbulb size={16}/><span>Brainstorming</span>{noteCount>0 && <b>{noteCount}</b>}</button>}
+          {attending && <RoomAudio {...{remote, volume, levels, active, context, chime, ready}} uid={me.id}
+            recovering={signalIssue || active.some(x => x.uid !== me.id && ['disconnected','reconnecting','failed'].includes(states[x.uid]))}
+            reconnect={reconnectAudio}/>}
           <span aria-label={active.length + ' in call'}><Users size={15}/>{active.length}</span><WindowPin /></div>
       </header>
       <main className={'call-main' + (settings ? ' with-settings' : brainstorming ? ' with-brainstorm' : '')}>
@@ -662,6 +689,10 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
             if (file) job.run(async () => chooseBackground('image', await prepareBackground(file)));
           }}/>
           <h4>Audio</h4>
+          <Check checked={chime} onChange={e => {
+            setMeetingSound(me.id, 'join', e.target.checked);
+            setChime(e.target.checked);
+          }}>Play a sound when someone joins</Check>
           <Label name="Microphone">
             <select data-device="mic" value={input} disabled={job.busy} onChange={e => {
               const device = e.target.value;
@@ -710,6 +741,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
           </div>
         </section>}
         <div className={"meeting-stage" + (presenter || sharedBoard ? " presenting" : "")}>
+        {reconnecting && <small role="status">Reconnecting to the meeting…</small>}
         {!admitted ? (
           <div className="lobby">
             <Users size={40} />
@@ -747,7 +779,6 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
                 <Media stream={presenter.uid === me.id ? visual.stream : remote[presenter.uid]} />
               </div>
             </section>}
-            <RoomAudio remote={remote} volume={volume} levels={levels} uid={me.id}/>
           </>
         )}
         {moderator && rows.some(x => x.status === 'waiting' && x.seen > now - 90000) && (

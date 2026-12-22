@@ -97,6 +97,8 @@ async function getWorkspace(user) {
     let timeout = 300000;
     if (action === 'channel.post' || action === 'channel.react') timeout = 30000;
     if (action === 'channel.history' || action.startsWith('presence.')) timeout = 15000;
+    // Never let a single stalled request hold up a 90-second meeting lease.
+    if (['meeting.pulse','meeting.ice','meeting.signal'].includes(action)) timeout = 12000;
     const call = c.httpsCallable(calls, action.startsWith('vault.') ? 'vault' : 'workspace', { timeout });
     return (await call({ action, p })).data;
   };
@@ -407,7 +409,9 @@ async function getWorkspace(user) {
       return () => stops.forEach(stop=>stop());
     },
     watchJoinedMeeting(id, cb, fail) {
-      return f.onSnapshot(f.doc(db,'meetings',id), snap => cb(snap.data()), fail);
+      return f.onSnapshot(f.doc(db,'meetings',id), { includeMetadataChanges:true }, snap => {
+        if (!snap.metadata.fromCache) cb(snap.data());
+      }, fail);
     },
     watchRoom(id, cb, fail) {
       return f.onSnapshot(
@@ -417,7 +421,8 @@ async function getWorkspace(user) {
         fail,
       );
     },
-    watchSignals(id, session, cb, fail) {
+    watchSignals(id, session, cb, fail, ready) {
+      let confirmed = false;
       return f.onSnapshot(
         f.collection(
           db,
@@ -429,7 +434,17 @@ async function getWorkspace(user) {
           session,
           'rtcSignals',
         ),
+        { includeMetadataChanges:true },
         (snap) => {
+          // A cached offer may describe a connection that has already been
+          // replaced. Replay only the latest server-confirmed generations.
+          if (snap.metadata.fromCache) { confirmed = false; return; }
+          if (!confirmed) {
+            confirmed = true;
+            ready?.();
+            for (const doc of snap.docs) cb(doc.data());
+            return;
+          }
           for (const change of snap.docChanges())
             if (change.type !== 'removed') cb(change.doc.data());
         },

@@ -559,7 +559,10 @@ test('voice detects stalled packets on either side, respects mute and limits res
     iceGatheringState='complete';
     packets=100;
     addTransceiver(kind) {
-      return {sender:{replaceTrack:async()=>{}},receiver:{track:{kind},
+      return {sender:{replaceTrack:async track=>{
+        if (this.broken) throw Error('Sender closed');
+        this[kind] = track;
+      }},receiver:{track:this[kind+'Track']={kind},
         getStats:async()=>[{type:'inbound-rtp',packetsReceived:this.packets}]}};
     }
     getTransceivers(){return [this.addTransceiver('audio')];}
@@ -567,7 +570,7 @@ test('voice detects stalled packets on either side, respects mute and limits res
     async setLocalDescription(description){this.localDescription=description;}
     async createAnswer(){return {type:'answer',sdp:'answer'};}
     async createOffer({iceRestart}){return {type:'offer',sdp:iceRestart?'retry':'initial'};}
-    close(){}
+    close(){this.connectionState='closed';}
   };
   const api={uid:'me',watchSignals:(room,session,cb)=>{receive=cb;return ()=>{};},
     command:async(name,p)=>{assert.equal(name,'meeting.signal');sent.push(p);}};
@@ -592,6 +595,137 @@ test('voice detects stalled packets on either side, respects mute and limits res
   room.sync(rows.map(r=>({...r,muted:true})));
   await advance(30000);
   assert.equal(sent.length,2);
+
+  // A sender failure should only replace the affected pair. The good
+  // connection and its local audio must stay alive.
+  connections[1].broken=true;
+  const mic={kind:'audio'};
+  await room.microphone(mic);
+  await advance(0);
+  assert.equal(connections.length,3);
+  assert.equal(connections[0].audio,mic);
+  assert.equal(connections[1].connectionState,'closed');
+  assert.equal(connections[2].audio,mic);
+  assert.match(sent.at(-1).generation,/^fresh_/);
+  assert.equal(sent.at(-1).target,'c');
+  const fresh={from:'a',session:'a',type:'offer',generation:'fresh_new',sdp:'offer'};
+  receive(fresh);
+  await advance(0);
+  receive(fresh);
+  await advance(0);
+  assert.equal(connections.length,4);
+  assert.equal(connections[0].connectionState,'closed');
+  assert.equal(connections[3].audio,mic);
+  assert.equal(sent.filter(s=>s.generation===fresh.generation).length,1);
+  room.reconnect();
+  await advance(0);
+  assert.deepEqual(sent.slice(-2).map(s=>s.type).sort(),['offer','restart']);
+  assert(sent.slice(-2).every(s=>s.generation.startsWith('fresh_')));
+  room.sync(rows);
+  const stable=connections.at(-1);
+  stable.signalingState='stable';
+  await advance(2500);
+  stable.audioTrack.muted=true;
+  await advance(11000);
+  assert.equal(stable.connectionState,'closed');
+  assert.equal(connections.at(-1).audio,mic);
+});
+
+test('meeting wakeups coalesce, retry a temporary outage and honor confirmed loss of access', async t => {
+  const {meetingHeartbeat}=await import('../src/meetingSession.mjs');
+  let time=0, calls=0, unlock, denials=0;
+  t.mock.method(Date,'now',()=>time);
+  const states=[];
+  const heartbeat=meetingHeartbeat(async()=>{
+    calls++;
+    if(calls===1)await new Promise(resolve=>{unlock=resolve;});
+    if(calls===2)throw Error('offline');
+    if(calls>=4)throw Object.assign(Error('denied'),{code:'functions/permission-denied'});
+  },ok=>states.push(ok),()=>denials++);
+  t.after(()=>heartbeat.close());
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  time=20000;
+  heartbeat.wake();heartbeat.wake();
+  await flush();
+  assert.equal(calls,1);
+  heartbeat.update();heartbeat.update();
+  unlock();
+  await flush();
+  assert.deepEqual(states,[true,false]);
+  time+=4000;
+  heartbeat.wake();
+  await flush();
+  assert.equal(states.at(-1),true);
+  await heartbeat.update();
+  assert.equal(denials,0);
+  await heartbeat.update();
+  assert.equal(denials,1);
+  await heartbeat.update();
+  assert.equal(calls,5);
+});
+
+test('roster subscriptions recover after an error and stop retrying after leaving', async t => {
+  const {watchMeetingState}=await import('../src/meetingSession.mjs');
+  const subscriptions=[], rows=[];
+  t.mock.timers.enable({apis:['setTimeout']});
+  const close=watchMeetingState((receive,fail)=>{
+    const entry={receive,fail};
+    subscriptions.push(entry);
+    return ()=>{entry.closed=true;};
+  },data=>rows.push(data));
+  subscriptions[0].fail();
+  t.mock.timers.tick(4000);
+  assert.equal(subscriptions.length,2);
+  subscriptions[1].receive('live');
+  subscriptions[1].fail();
+  close();
+  subscriptions[1].receive('late');
+  t.mock.timers.tick(4000);
+  assert.equal(subscriptions.length,2);
+  assert(subscriptions[1].closed);
+  assert.deepEqual(rows,['live']);
+});
+
+test('meeting playback recovers blocked and stalled players, keeps levels, and releases removed tracks', async t=>{
+  const {meetingPlayback}=await import('../src/meetingPlayback.mjs');
+  const audio=[], states=[];
+  let deny=true, tick;
+  let playback;
+  t.after(()=>playback?.close());
+  const mocks={
+    window:new EventTarget(),document:new EventTarget(),
+    MediaStream:class { constructor(tracks){this.getAudioTracks=()=>tracks;} },
+    Audio:class {
+      constructor(){audio.push(this);}
+      paused=true;
+      currentTime=0;
+      async play(){if(deny) throw Error('Blocked');this.paused=false;}
+      pause(){this.paused=true;}
+    },
+  };
+  for (const [key,value] of Object.entries(mocks)) {
+    const previous=globalThis[key];
+    globalThis[key]=value;
+    t.after(()=>{if(previous===undefined) delete globalThis[key]; else globalThis[key]=previous;});
+  }
+  t.mock.method(globalThis,'setInterval',fn=>{tick=fn;});
+  const track=Object.assign(new EventTarget(),{readyState:'live',muted:false});
+  playback=meetingPlayback(blocked=>states.push(blocked));
+  playback.sync({listener:new MediaStream([track])},()=>0.35);
+  await Promise.resolve();
+  assert.equal(states.at(-1),true);
+  deny=false;
+  playback.reconnect();
+  await Promise.resolve();
+  assert.equal(states.at(-1),false);
+  assert.equal(audio[0].srcObject,null);
+  const stream=audio[1].srcObject;
+  assert.equal(audio[1].volume,0.35);
+  tick();tick();
+  assert.notEqual(audio.at(-1).srcObject,stream);
+  assert.equal(audio.at(-1).srcObject.getAudioTracks()[0],track);
+  playback.sync({},()=>1);
+  assert(audio.every(a=>a.paused && !a.srcObject));
 });
 
 import { sprintEnd, sprintProgress, cleanConfig } from '../functions/core/model.mjs';

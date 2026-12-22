@@ -1,5 +1,5 @@
 // Camera and screen share switch tracks on the same negotiated video transceiver.
-export function voiceRoom({ api, room, session, ice, onRemote, onState, onError }) {
+export function voiceRoom({ api, room, session, ice, onRemote, onState, onError, onListening }) {
   const peers = new Map(),
     pending = new Map();
   let closed = false,
@@ -51,14 +51,25 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError 
         if (!closed && peers.get(p.uid) === p) {
           p.retryAfter = Date.now() + 3000;
           p.retry = true;
+          onState(p.uid, 'reconnecting');
           onError(e);
         }
       });
   }
   // Only the elected offerer creates an ICE restart. The answerer can request
   // one if it loses inbound audio while the other side still looks connected.
-  function recover(p) {
+  function recover(p, rebuild = false) {
     if (closed || peers.get(p.uid) !== p || p.recovering || Date.now() < p.retryAfter) return;
+    // ICE restarts cannot revive a stopped transceiver. After one unsuccessful
+    // restart replace just this pair, keeping local media and the room session.
+    rebuild ||= p.retried || p.pc.connectionState === 'closed';
+    onState(p.uid, 'reconnecting');
+    if (rebuild && p.initiator) {
+      dispose(p);
+      add(p, true);
+      return;
+    }
+    p.retried = true;
     p.retry = false;
     p.recovering = true;
     p.retryAfter = Date.now() + 18000;
@@ -72,7 +83,7 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError 
           target: p.uid,
           targetSession: p.session,
           type: 'restart',
-          generation: crypto.randomUUID(),
+          generation: (rebuild ? 'fresh_' : '') + crypto.randomUUID(),
         }),
       );
     p.queue.finally(() => {
@@ -85,14 +96,22 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError 
       state = p.pc.connectionState;
     if (
       p.retry ||
-      state === 'failed' ||
+      state === 'failed' || state === 'closed' ||
       (state !== 'connected' && now - p.changed > (state === 'disconnected' ? 5000 : 22000))
     ) {
       recover(p);
       return;
     }
-    if (state !== 'connected' || p.muted || !p.audio) {
+    if (state !== 'connected' || p.muted) {
+      if (state === 'connected' && p.retried && p.pc.signalingState === 'stable' && now >= p.retryAfter) {
+        p.retried = false;
+        onState(p.uid, 'connected');
+      }
       p.lastAudio = now;
+      return;
+    }
+    if (!p.audio || p.audio.receiver.track.readyState === 'ended') {
+      if (now - p.lastAudio >= 10000) recover(p, true);
       return;
     }
     p.checking = true;
@@ -100,12 +119,22 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError 
       // Silence is normal. Only a lack of incoming packets while the remote
       // microphone is on should cause a restart.
       const stats = await p.audio.receiver.getStats();
+      if (closed || peers.get(p.uid) !== p) return;
       let packets = 0;
       stats.forEach((row) => {
         if (row.type === 'inbound-rtp') packets += row.packetsReceived || 0;
       });
-      if (packets !== p.packets) p.lastAudio = now;
-      else if (!p.muted && now - p.lastAudio >= 10000) recover(p);
+      if (packets !== p.packets) {
+        if (p.retried && packets > 0) {
+          p.retried = false;
+          onState(p.uid, 'connected');
+        }
+        p.lastAudio = now;
+      } else if (!p.muted && now - p.lastAudio >= 10000) {
+        // When a previously working receiver loses its source despite a
+        // stable transport, renegotiate the media lines immediately.
+        recover(p, packets > 0 && p.pc.signalingState === 'stable' && p.audio.receiver.track.muted);
+      }
       p.packets = packets;
     } catch {
       /* Connection state still provides recovery on older runtimes. */
@@ -118,13 +147,16 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError 
   }, 2500);
   function offer(p, restart = false) {
     return queue(p, async () => {
-      p.generation = crypto.randomUUID();
+      // New connections have a new DTLS fingerprint. Signal the distinction
+      // using the existing opaque generation field, also accepted by older apps.
+      p.generation = (restart ? '' : 'fresh_') + crypto.randomUUID();
       await p.pc.setLocalDescription(await p.pc.createOffer({ iceRestart: restart }));
       await send(p);
     });
   }
   function signal(msg) {
-    const p = peers.get(msg.from);
+    if (closed) return;
+    let p = peers.get(msg.from);
     if (!p || p.session !== msg.session) {
       pending.set(msg.session, msg);
       return;
@@ -132,9 +164,16 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError 
     if (msg.type === 'restart') {
       if (p.initiator && msg.generation !== p.lastRequest) {
         p.lastRequest = msg.generation;
-        recover(p);
+        const fresh = msg.generation.startsWith('fresh_');
+        if (fresh && p.retried) p.retryAfter = 0;
+        recover(p, fresh);
       }
       return;
+    }
+    if (msg.type === 'offer' && !p.initiator && p.generation &&
+        msg.generation !== p.generation && msg.generation.startsWith('fresh_')) {
+      dispose(p);
+      p = add(p, true);
     }
     queue(p, async () => {
       if (msg.type === 'offer' && !p.initiator) {
@@ -168,38 +207,40 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError 
       if (closed) return;
       onError(e);
       retryListener = setTimeout(listen, 4000);
-    });
+    }, onListening);
   }
   listen();
-  function add(row) {
+  function add({uid, session: remoteSession, muted, lastRequest}, reconnecting = false) {
     const pc = new RTCPeerConnection({ iceServers: ice }),
       remote = new MediaStream();
-    const initiator = session < row.session;
+    const initiator = session < remoteSession;
     const audio = initiator ? pc.addTransceiver('audio', { direction: 'sendrecv' }) : null,
       video = initiator ? pc.addTransceiver('video', { direction: 'sendrecv' }) : null;
     const p = {
       pc,
-      session: row.session,
-      uid: row.uid,
+      session: remoteSession,
+      uid,
       remote,
       audio,
       video,
       changed: Date.now(),
       lastAudio: Date.now(),
       retryAfter: 0,
-      muted: row.muted,
+      muted,
+      lastRequest,
       queue: Promise.resolve(),
       initiator,
     };
-    peers.set(row.uid, p);
+    peers.set(uid, p);
+    onState(uid, reconnecting ? 'reconnecting' : 'connecting');
     pc.ontrack = (e) => {
       for (const old of remote.getTracks())
         if (old.kind === e.track.kind && old !== e.track) remote.removeTrack(old);
       if (!remote.getTracks().includes(e.track)) remote.addTrack(e.track);
-      onRemote(row.uid, remote);
+      onRemote(uid, remote);
     };
     pc.onconnectionstatechange = () => {
-      onState(row.uid, pc.connectionState);
+      onState(uid, pc.connectionState);
       p.changed = Date.now();
       if (pc.connectionState === 'connected') {
         p.lastAudio = p.changed;
@@ -212,10 +253,12 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError 
       await video?.sender.replaceTrack(videoTrack);
     });
     if (p.initiator) offer(p);
-    if (pending.has(row.session)) {
-      signal(pending.get(row.session));
-      pending.delete(row.session);
+    if (pending.has(remoteSession)) {
+      const message = pending.get(remoteSession);
+      pending.delete(remoteSession);
+      signal(message);
     }
+    return p;
   }
   return {
     sync(rows) {
@@ -225,7 +268,16 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError 
       for (const row of live) {
         const p = peers.get(row.uid);
         if (!p) add(row);
-        else p.muted = row.muted;
+        else {
+          if (p.muted && !row.muted) p.lastAudio = Date.now();
+          p.muted = row.muted;
+        }
+      }
+    },
+    reconnect() {
+      for (const p of [...peers.values()]) {
+        p.retryAfter = 0;
+        recover(p, true);
       }
     },
     updateIce(servers) {
@@ -235,7 +287,15 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError 
     },
     async microphone(track) {
       mic = track;
-      await Promise.all([...peers.values()].map((p) => p.audio?.sender.replaceTrack(track)));
+      // One closing sender must not tear down the outgoing mixer for everyone.
+      await Promise.all([...peers.values()].map(async p => {
+        try { await p.audio?.sender.replaceTrack(track); }
+        catch {
+          if (mic !== track) return;
+          p.retry = true;
+          recover(p, true);
+        }
+      }));
     },
     async video(track) {
       videoTrack = track;

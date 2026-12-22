@@ -24,6 +24,7 @@ import { conversationOutbox } from '../chatOutbox.mjs';
 import { trackViewedConversation } from '../viewedConversation.mjs';
 import { validChatLink } from '../../functions/core/chat.mjs';
 import AttachmentPreview, { MediaPlaceholder } from './AttachmentPreview.jsx';
+import VoiceNote from './VoiceNote.jsx';
 import React, { useEffect, useLayoutEffect, useState, useRef, useSyncExternalStore } from 'react';
 import {
   Plus,
@@ -213,12 +214,13 @@ function LocalFilePreview({ file }) {
   const [url, setUrl] = useState('');
   const { kind, mime } = attachmentType(file);
   useEffect(() => {
-    if (!['image', 'video'].includes(kind)) { setUrl(''); return; }
+    if (!['image', 'video', 'audio'].includes(kind)) { setUrl(''); return; }
     const next = URL.createObjectURL(file.slice(0, file.size, mime));
     setUrl(next);
     return () => URL.revokeObjectURL(next);
   }, [file, kind, mime]);
   if (url && kind === 'video') return <video controls playsInline preload="metadata" src={url} aria-label={file.name}/>;
+  if (url && kind === 'audio') return <audio controls preload="metadata" src={url} aria-label={file.name}/>;
   return url ? <img src={url} alt=""/> : null;
 }
 
@@ -308,6 +310,7 @@ function Feed({
     [choice, setChoice] = useState(0),
     [reply, to] = useState(null),
     [files, setFiles] = useState([]),
+    [recording, setRecording] = useState(false),
     [editing, setEditing] = useState(null),
     [deleting, confirmDelete] = useState(null),
     [media, showMedia] = useState(''),
@@ -565,7 +568,7 @@ function Feed({
   const command = (op, p) =>
     job.run(() => api.command('channel.' + op, { channel: ch.id, ...p }));
   function post() {
-    if (!body.trim() && !files.length) return;
+    if (recording || (!body.trim() && !files.length)) return;
     const content = trimChat(body, formats);
     if (content.formats.length > 256) {
       job.setError('Use fewer formatting changes in this message, or split it into two messages.');
@@ -592,6 +595,20 @@ function Feed({
             const pending = optimisticReactions.get(row.id);
             const m = pending ? { ...row, reactions: displayedReactions(row.reactions, pending, me.id) } : row;
             const delivery = deliveries.get(m.id);
+            const replyTo = () => { to(m); composer.current?.focus(); };
+            const actions = () => [
+              can('post') && {label:'Reply', run:replyTo},
+              {label:'Copy', run:async () => {
+                try { await navigator.clipboard.writeText(m.body || replySummary(m)); tell('Copied.'); }
+                catch { tell('Could not copy this message. Check clipboard access.'); }
+              }},
+              {label: 'Forward message', run: () => { chooseDestination(''); setForwarding({id:m.id,key:newId('msg')}); }},
+              {label: 'Message attachments', run: () => showMedia(media === m.id ? '' : m.id)},
+              m.by === me.id && {label: 'Edit message', run: () => setEditing({
+                id: m.id, body: m.body || '', formats: m.formats || [], rev: m.editRev || 0 })},
+              can('pin') && {label: m.pinned ? 'Unpin' : 'Pin', run: () => command('pin', { id: m.id, value: !m.pinned })},
+              (m.by === me.id || isAdmin(me)) && {label: 'Delete message for everyone', run: () => confirmDelete(m.id)},
+            ];
             const person = members.find((x) => x.id === m.by);
             const previous = shown[i - 1];
             const grouped = !pinned && previous?.by === m.by && m.at - previous.at < 5 * 60000 &&
@@ -611,6 +628,11 @@ function Feed({
                   </div>
                 )}
                 <article
+                  onContextMenu={e => {
+                    if (e.defaultPrevented || e.target.closest('input,textarea,[contenteditable=true]')) return;
+                    if (m.deleted || delivery) e.preventDefault();
+                    else quickMenu(e, actions());
+                  }}
                   ref={inboxMessage?.id === m.id ? openedElement : null}
                   className={
                     'post chat-message ' + (grouped ? 'grouped ' : '') + (m.by === me?.id ? 'own ' : '') + (inboxMessage?.id === m.id ? 'inbox-message' : '')
@@ -636,7 +658,7 @@ function Feed({
                   ) : (
                     <>
                       <MessageLine actions={!delivery && <div className="post-actions" role="toolbar" aria-label="Message actions">
-                        {can('post') && <IconButton icon={Reply} label="Reply" onClick={() => { to(m); composer.current?.focus(); }}/>}
+                        {can('post') && <IconButton icon={Reply} label="Reply" onClick={replyTo}/>}
                         {can('react') && <>
                           {quick.map(emoji => <button className="quick-emoji" key={emoji} aria-label={'React ' + emoji}
                             aria-pressed={!!m.reactions?.[emoji]?.[me.id]} onClick={() => react(m.id, emoji)}>{emoji}</button>)}
@@ -644,14 +666,7 @@ function Feed({
                         </>}
                         <IconButton icon={Ellipsis} label="More message actions" onClick={event => {
                           const rect = event.currentTarget.getBoundingClientRect();
-                          quickMenu({preventDefault: () => {}, clientX: rect.left, clientY: rect.bottom}, [
-                            {label: 'Forward message', run: () => { chooseDestination(''); setForwarding({id:m.id,key:newId('msg')}); }},
-                            {label: 'Message attachments', run: () => showMedia(media === m.id ? '' : m.id)},
-                            m.by === me.id && {label: 'Edit message', run: () => setEditing({
-                              id: m.id, body: m.body || '', formats: m.formats || [], rev: m.editRev || 0 })},
-                            can('pin') && {label: m.pinned ? 'Unpin' : 'Pin', run: () => command('pin', { id: m.id, value: !m.pinned })},
-                            (m.by === me.id || isAdmin(me)) && {label: 'Delete message for everyone', run: () => confirmDelete(m.id)},
-                          ]);
+                          quickMenu({preventDefault: () => {}, clientX: rect.left, clientY: rect.bottom}, actions());
                         }}/>
                       </div>}>
                       {m.reply && <ReplyQuote api={api} channel={ch.id} id={m.reply} known={all.find(x=>x.id===m.reply)} members={members} onOpen={showOriginal}/>}
@@ -958,6 +973,7 @@ function Feed({
             <span>{file.name}</span><IconButton icon={X} label="Remove attachment" onClick={() => setFiles(current => current.filter((_, i) => i !== index))}/></div>)}
 
           <div className="row wrap composer-tools">
+            {!recording && <>
             <IconButton icon={CaseSensitive} label="Formatting" aria-pressed={formatOpen}
               onClick={() => { showFormat(!formatOpen); if (formatOpen) setActiveStyles([]); composer.current?.focus(); }}/>
             <IconButton icon={Smile} label="Insert emoji" onClick={() => setPicker({ start: composer.current.selectionStart, end: composer.current.selectionEnd })}/>
@@ -973,11 +989,14 @@ function Feed({
                 onChange={(e) => { const picked = Array.from(e.target.files); setFiles(current => [...current, ...picked]); e.target.value = ''; }}
               />
             </label>
+            </>}
+            <VoiceNote uid={me.id} busy={recording} setBusy={setRecording} fail={job.setError}
+              attach={file => setFiles(current => [...current, file])}/>
             <Btn
               kind="primary"
               icon={Send}
               title="Send (Enter). Shift+Enter for a new line."
-              disabled={!(body.trim() || files.length)}
+              disabled={recording || !(body.trim() || files.length)}
               onClick={post}
             >
               Send

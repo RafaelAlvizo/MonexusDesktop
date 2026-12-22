@@ -20,6 +20,7 @@ import {
   Tabs, Avatar, useViewRefresh,
 } from '../ui.jsx';
 import { newId, deliveryFor, meetingEnded } from '../../functions/core/model.mjs';
+import { watchMeetingState } from '../meetingSession.mjs';
 import { desktop, nativeAction, reserveCallWindow } from '../native.mjs';
 import { usePresentationPrivacy } from '../sharePrivacy.mjs';
 import Call from './Call.jsx';
@@ -482,10 +483,7 @@ export default function Meetings({
   useEffect(()=>{
     if (!call || call.room.invited) return;
     setJoined(null);
-    return api.watchJoinedMeeting(call.id,setJoined,()=>{
-      setCall(null);
-      setJoinMessage('Your access to this channel call ended.');
-    });
+    return watchMeetingState((next, error) => api.watchJoinedMeeting(call.id, next, error), setJoined);
   },[api,call]);
   function closeCall() {
     if (desktop) nativeAction('close_window');

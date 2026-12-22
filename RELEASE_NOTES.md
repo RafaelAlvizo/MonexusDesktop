@@ -1,10 +1,10 @@
-## Live brainstorming
+## Meeting audio
 
-- Open Brainstorming in a call to share objectives, ideas, key points and decisions as you type. Everyone in the call can contribute at once.
-- Choose Finish note to start another entry. Minimize the panel to focus on the call or maximize it to review notes together.
+- Hear a short chime when you join a call or someone arrives. Turn it off in Call settings under Audio.
+- Use Connect audio to start listening or Reconnect audio to restore sound without leaving the meeting. Your microphone stays muted if you muted it.
+- Calls retry interrupted audio and recover from brief network drops, including while the window is minimized.
 
-## Meeting archives
+## Chat
 
-- After the call, invited members can open Meetings → Brainstorming next to Transcriptions to read or download the notes.
-- Right-click a note to copy it or delete your own entry. Meeting moderators can remove individual notes or clear the full set.
-- Right-click a finished transcription to open or download it. The creator, host or an administrator with access can delete it for all recipients.
+- Choose Voice note next to Attach in a channel or direct message. Record up to five minutes, then select Stop to listen back before sending. Use × to discard the recording.
+- Right-click a message to copy it, reply or see other message actions. Hover over the message to add a reaction.

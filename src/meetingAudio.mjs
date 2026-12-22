@@ -1,5 +1,22 @@
 const defaultRingVolume = 0.9;
 
+// Route the cue to local speakers only, never through the outgoing call mix.
+export function joinChime(context, volume) {
+  if (!volume || !context || context.state === 'closed') return;
+  for (const [offset, frequency] of [[0, 587.33], [0.12, 880]]) {
+    const note = context.createOscillator(), gain = context.createGain();
+    const start = context.currentTime + offset;
+    note.frequency.value = frequency;
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(0.12 * volume, start + 0.018);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.32);
+    note.connect(gain).connect(context.destination);
+    note.onended = () => { note.disconnect(); gain.disconnect(); };
+    note.start(start);
+    note.stop(start + 0.33);
+  }
+}
+
 export function meetingSoundEnabled(uid, setting) {
   return localStorage.getItem('monexus.audio.' + uid + '.' + setting) !== 'off';
 }
