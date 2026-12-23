@@ -351,6 +351,7 @@ function App({ showRelease, showBuddy }) {
           leave();
         }
       },
+      { callWindow: detached === 'meetings' && windowParams.has('room'), boardError: tell },
     );
     const offSettings = api.watchSettings(value => { if (live) { setPrefs(value); setPrefsAccount(api.uid); } }, tell);
     const offAuth = api.watchSession(() => {

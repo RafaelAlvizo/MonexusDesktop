@@ -10,7 +10,7 @@ import { Participants, ParticipantMenu, peerVolume } from './Participants.jsx';
 import { protectPresentation } from '../sharePrivacy.mjs';
 import { displayPicker } from '../displayPicker.mjs';
 import { voiceRoom } from '../voice.mjs';
-import { meetingHeartbeat, watchMeetingState } from '../meetingSession.mjs';
+import { meetingHeartbeat, meetingRoster, watchMeetingState } from '../meetingSession.mjs';
 import { callVideo } from '../callVideo.mjs';
 import { CanvasEditor } from './Canvas.jsx';
 import PresentWhiteboard from './PresentWhiteboard.jsx';
@@ -277,7 +277,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     const refresh = () => api.meetingExit(m.id, session).then(fn => { if (live) release = fn; }).catch(() => {});
     refresh();
     const timer = setInterval(refresh, 30 * 60 * 1000);
-    const unload = () => { if (!leaving.current) release?.(); };
+    const unload = event => { if (!event.persisted && !leaving.current) release?.(); };
     const close = e => {
       if (e.data?.kind === 'close_call') { video.current?.cancelPicker(); setConfirmClose(me.id === m.host ? 'end' : 'leave'); }
       if (e.data?.kind === 'workspace_shutdown') {
@@ -333,9 +333,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
     mediaDevices.addEventListener('devicechange', refresh);
     return () => { live = false; mediaDevices.removeEventListener('devicechange', refresh); };
   }, [settings, mic, visual.source]);
-  const active = rows.filter(
-      (x) => x.status === 'admitted' && x.seen > now - 90000,
-    ),
+  const active = meetingRoster(rows, now, me.id, row => media.current?.connected(row)),
     host = me.id === m.host,
     moderator = meetingModerator(m, me);
   const drainSpeech=useMeetingSpeech({api,room:m.id,session,uid:me.id,run:transcription,context,
@@ -356,7 +354,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
   useEffect(() => {
     alive.current = true;
     const heartbeat = pulses.current = meetingHeartbeat(
-      () => !leaving.current && command('pulse', { ...facts.current }),
+      () => !leaving.current && command('pulse', { ...facts.current, resume:true }),
       connected => setReconnecting(!connected),
       e => {
         if (!leaving.current) exit(e.code === 'functions/permission-denied'
@@ -376,11 +374,20 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
           );
       },
     );
-    const wake = e => { if (e.data?.kind === 'meeting_wake') heartbeat.wake(); };
+    const check = () => {
+      heartbeat.wake();
+      media.current?.checkConnections();
+    };
+    const online = () => {
+      heartbeat.update();
+      media.current?.checkConnections();
+    };
+    const wake = e => { if (e.data?.kind === 'meeting_wake') check(); };
     desktop?.addEventListener('message', wake);
-    window.addEventListener('online', heartbeat.update);
-    window.addEventListener('focus', heartbeat.wake);
-    document.addEventListener('visibilitychange', heartbeat.wake);
+    window.addEventListener('online', online);
+    window.addEventListener('pageshow', check);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
     return () => {
       alive.current = false;
       off();
@@ -388,9 +395,10 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       pulses.current = null;
       voice.current?.getTracks().forEach((t) => t.stop());
       desktop?.removeEventListener('message', wake);
-      window.removeEventListener('online', heartbeat.update);
-      window.removeEventListener('focus', heartbeat.wake);
-      document.removeEventListener('visibilitychange', heartbeat.wake);
+      window.removeEventListener('online', online);
+      window.removeEventListener('pageshow', check);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
       if (!leaving.current) command('leave').catch(() => {});
     };
   }, [api, m.id, session]);
@@ -409,6 +417,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
           room: m.id,
           session,
           ice,
+          micOn: () => !facts.current.muted,
           onRemote: (uid, stream) => {
             if (live) setRemote((old) => ({ ...old, [uid]: stream }));
           },
@@ -445,7 +454,7 @@ export default function Call({ api, me, members, m, entry, exit: closeRoom, now,
       .catch(() => {
         if (!live) return;
         setSignalIssue(true);
-        retry = setTimeout(() => retryAudio(n => n + 1), 5000);
+        retry = setTimeout(() => retryAudio(n => n + 1), 1500);
       });
     return () => {
       live = false;

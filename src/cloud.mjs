@@ -100,7 +100,17 @@ async function getWorkspace(user) {
     // Never let a single stalled request hold up a 90-second meeting lease.
     if (['meeting.pulse','meeting.ice','meeting.signal'].includes(action)) timeout = 12000;
     const call = c.httpsCallable(calls, action.startsWith('vault.') ? 'vault' : 'workspace', { timeout });
-    return (await call({ action, p })).data;
+    try {
+      return (await call({ action, p })).data;
+    } catch (error) {
+      if (action !== 'meeting.pulse' || error.code !== 'functions/unauthenticated' ||
+          auth.currentUser?.uid !== uid) throw error;
+      // A laptop can wake with an expired token. Refresh the same account
+      // before deciding the user's attendance has ended.
+      await user.getIdToken(true);
+      if (auth.currentUser?.uid !== uid) throw error;
+      return (await call({ action, p })).data;
+    }
   };
   const endpoint = local
     ? 'http://127.0.0.1:5001/' + projectId + '/us-central1/'
@@ -219,7 +229,7 @@ async function getWorkspace(user) {
         await signOut(auth);
       }
     },
-    watchWorkspace(cb, fail) {
+    watchWorkspace(cb, fail, { callWindow = false, boardError = fail } = {}) {
       let members = [],
         boards = [],
         boardSub = () => {},
@@ -231,7 +241,9 @@ async function getWorkspace(user) {
       };
       const self = f.onSnapshot(
         access,
+        { includeMetadataChanges: true },
         (snap) => {
+          if (snap.metadata.fromCache) return;
           const current = snap.data();
           if (!current?.active) {
             fail(Error('Workspace access has ended.'));
@@ -241,8 +253,10 @@ async function getWorkspace(user) {
           role = current.role;
           boardSub();
           boards = [];
-          boardsReady = false;
-          cb({ members: [], boards: [] });
+          // Changing roles invalidates the board query, not the active call.
+          boardsReady = callWindow;
+          if (peopleReady) cb({ members: members.map(m => m.id === uid ? current : m), boards });
+          if (callWindow) return;
           const all = f.collection(db, 'boards'),
             q = ['owner', 'admin'].includes(role)
               ? all
@@ -254,14 +268,23 @@ async function getWorkspace(user) {
               boards = s.docs.map(d => { const board = d.data(); return { ...board, columns: withPause(board.columns) }; });
               notify();
             },
-            fail,
+            error => {
+              // A previous role's board query can lose permission before
+              // the member snapshot arrives. Only membership decides access.
+              boards = [];
+              boardsReady = true;
+              notify();
+              boardError(error);
+            },
           );
         },
         fail,
       );
       const people = f.onSnapshot(
         f.collection(db, 'members'),
+        { includeMetadataChanges: true },
         (s) => {
+          if (s.metadata.fromCache) return;
           peopleReady = true;
           members = s.docs.map((d) => d.data());
           notify();

@@ -144,7 +144,7 @@ async function verifyTeamChanges({use,denied,rtdb,grant}) {
   assert.deepEqual(room.invited,[admin]);
   assert.equal((await action(token,'meeting.channel',{channel}))[0].id,room.id);
   await refuse(restricted,'meeting.channel',{channel});
-  const join={id:room.id,session:'testGuest'};
+  const join={id:room.id,session:'testGuest',trickle:true};
   await assert.rejects(command(outsider,'meeting.join',join));
   await assert.rejects(command(member,'meeting.decline',{id:room.id,invitationAt:room.start}));
   assert.equal((await action(token,'meeting.join',join)).status,'admitted');
@@ -156,8 +156,15 @@ async function verifyTeamChanges({use,denied,rtdb,grant}) {
   assert.equal((await seat.get()).get('muted'),true);
   await seat.update({seen:Date.now()-310000});
   await assert.rejects(command(member,'meeting.pulse',join));
+  await refuse(token,'meeting.pulse',{...join,resume:true,session:'otherDevice'});
+  assert.equal(await action(token,'meeting.pulse',{...join,resume:true}),'admitted');
+  assert.equal((await seat.get()).get('muted'),true);
+  await seat.update({seen:Date.now()-31*60000});
+  await assert.rejects(command(member,'meeting.pulse',{...join,resume:true}));
+  await seat.update({seen:Date.now()-310000,status:'waiting'});
+  await refuse(token,'meeting.pulse',{...join,resume:true});
   await seat.update({seen:Date.now()-110000,status:'removed'});
-  await refuse(token,'meeting.pulse',join);
+  await refuse(token,'meeting.pulse',{...join,resume:true});
   await seat.update({seen:Date.now()-110000,status:'admitted'});
   assert.equal(await command(member,'meeting.pulse',join),'admitted');
   assert(!(await use(token,'list_meetings')).items.some(r=>r.id===room.id));
@@ -166,7 +173,20 @@ async function verifyTeamChanges({use,denied,rtdb,grant}) {
   const readNotes = uid => fetch('http://127.0.0.1:8080/v1/projects/demo-monexus/databases/(default)/documents/meetings/'+room.id+'/brainstorm/current',
     {headers:{Authorization:'Bearer '+issued[uid]}}).then(r=>r.status);
   await refuse(adminToken,'brainstorm.get',host);
-  await command(admin,'meeting.join',{id:room.id,session:host.session});
+  await command(admin,'meeting.join',{id:room.id,session:host.session,trickle:true});
+  const route={id:room.id,session:join.session,target:admin,targetSession:host.session,generation:'first'};
+  const offer={...route,type:'offer',sdp:'v=0\r\n'};
+  const batch={...route,type:'candidates',candidates:[{candidate:'candidate:1 1 udp 1 192.0.2.1 5000 typ host',sdpMLineIndex:0}]};
+  const signal=fs.doc('meetings/'+room.id+'/peers/'+admin+'/sessions/'+host.session+'/rtcSignals/'+join.session);
+  assert.equal(await command(member,'meeting.signal',offer),true);
+  await refuse(token,'meeting.signal',{...batch,candidates:[{candidate:'invalid',sdpMLineIndex:0}]});
+  await refuse(token,'meeting.signal',{...batch,targetSession:'obsolete'});
+  assert.equal(await action(token,'meeting.signal',batch),true);
+  assert.deepEqual((await signal.get()).get('candidates'),batch.candidates);
+  assert.equal((await signal.get()).get('sdp'),offer.sdp);
+  await command(member,'meeting.signal',{...offer,generation:'second'});
+  assert.equal(await command(member,'meeting.signal',batch),false);
+  assert.equal((await signal.get()).get('candidates'),undefined);
   const first = {...host,id:'one',kind:'objective',text:'Agree on dates',rev:0};
   const second = {...guest,id:'two',kind:'idea',text:'Una reunión',rev:0};
   const [one,two] = await Promise.all([command(admin,'brainstorm.save',first), action(token,'brainstorm.save',second)]);

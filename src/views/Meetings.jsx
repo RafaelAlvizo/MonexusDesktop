@@ -465,7 +465,7 @@ export default function Meetings({
     const previousSession = sessionStorage.getItem(sessionKey);
     const session = crypto.randomUUID();
     try {
-      const result = await api.command('meeting.join', { id: m.id, session, previousSession, speechClient:true, speechRelay:true });
+      const result = await api.command('meeting.join', { id: m.id, session, previousSession, speechClient:true, speechRelay:true, trickle:true });
       sessionStorage.setItem(sessionKey, session);
       localStorage.setItem(inviteKey(m), '1');
       setInvite(null);
@@ -481,7 +481,7 @@ export default function Meetings({
   const target = listed || preview.data;
   const [joined,setJoined]=useState(null);
   useEffect(()=>{
-    if (!call || call.room.invited) return;
+    if (!call) return;
     setJoined(null);
     return watchMeetingState((next, error) => api.watchJoinedMeeting(call.id, next, error), setJoined);
   },[api,call]);
@@ -489,7 +489,7 @@ export default function Meetings({
     if (desktop) nativeAction('close_window');
     else window.close();
   }
-  const room = call && (rooms.find((x) => x.id === call.id) || (joined?.id===call.id && joined) || {...call.room,invited:[]});
+  const room = call && ((joined?.id===call.id && joined) || rooms.find((x) => x.id === call.id) || {...call.room,invited:call.room.invited || []});
   const incoming = !sharingPrivate && rooms.find(x => x.id === invite && !meetingEnded(x, now) && !x.removed?.includes(me.id) && invitationTime(x) + windowMs > now);
   const incomingMode = incoming ? modeFor(incoming) : {};
   const caller = incoming && members.find(p => p.id === (incoming.invitations?.[me.id]?.by || incoming.host));

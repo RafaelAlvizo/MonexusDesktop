@@ -426,7 +426,7 @@ internal class WorkspaceWindow : Form {
             ConfigureView(core);
             if(isCall) {
                 // A minimized WebView can throttle its JavaScript timers.
-                var wake=new System.Windows.Forms.Timer { Interval=10000 };
+                var wake=new System.Windows.Forms.Timer { Interval=3000 };
                 wake.Tick+=(s,e)=>{
                     if(activeCall && !child.IsDisposed)
                         core.PostWebMessageAsJson("{\"kind\":\"meeting_wake\"}");

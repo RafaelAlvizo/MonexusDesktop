@@ -1,46 +1,81 @@
 // Camera and screen share switch tracks on the same negotiated video transceiver.
-export function voiceRoom({ api, room, session, ice, onRemote, onState, onError, onListening }) {
+export function voiceRoom({ api, room, session, ice, onRemote, onState, onError, onListening, micOn }) {
   const peers = new Map(),
     pending = new Map();
   let closed = false,
     mic = null,
     videoTrack = null;
   function dispose(p) {
+    p.stopGathering?.();
     p.pc.ontrack = null;
     p.pc.onconnectionstatechange = null;
+    p.pc.oniceconnectionstatechange = null;
     p.pc.close();
     peers.delete(p.uid);
     onRemote(p.uid, null);
   }
-  async function gather(pc) {
+  async function gather(p) {
+    const { pc } = p;
     if (pc.iceGatheringState === 'complete') return;
     await new Promise((resolve) => {
       const done = () => {
         clearTimeout(timer);
         pc.removeEventListener('icegatheringstatechange', change);
+        p.stopGathering = null;
         resolve();
       };
       const change = () => {
         if (pc.iceGatheringState === 'complete') done();
       };
-      const timer = setTimeout(done, 9000);
+      // Older clients need every route in the initial description.
+      const timer = setTimeout(done, p.trickle ? 250 : 9000);
+      p.stopGathering = done;
       pc.addEventListener('icegatheringstatechange', change);
       change();
     });
   }
+  // A slow TURN allocation must not hold up an already viable direct route.
+  // Publish cumulative batches only after the description has been accepted.
+  function collectRoutes(p, address, sdp) {
+    const pc = p.pc, candidates = [];
+    let closedBatch = false, published = false, timer, sent = 0;
+    const stop = () => {
+      closedBatch = true;
+      clearTimeout(timer);
+      clearTimeout(deadline);
+      pc.removeEventListener('icecandidate', candidate);
+    };
+    function flush() {
+      clearTimeout(timer);
+      if (closedBatch || !published || sent === candidates.length) return;
+      sent = candidates.length;
+      api.command('meeting.signal', {...address, type:'candidates', candidates:[...candidates]})
+        .catch(() => { /* The connectivity watchdog retries a failed negotiation. */ });
+    }
+    function candidate({ candidate: c }) {
+      if (closedBatch || p.generation !== address.generation) return;
+      if (!c?.candidate) { flush(); return; }
+      if (c.usernameFragment && !sdp.includes('a=ice-ufrag:' + c.usernameFragment)) return;
+      if (c.sdpMLineIndex == null || sdp.includes('a=' + c.candidate) || candidates.length >= 32) return;
+      candidates.push({candidate:c.candidate, sdpMLineIndex:c.sdpMLineIndex});
+      clearTimeout(timer);
+      timer = setTimeout(flush, 100);
+    }
+    const deadline = setTimeout(stop, 20000);
+    pc.addEventListener('icecandidate', candidate);
+    p.stopGathering = stop;
+    return () => { published = true; flush(); };
+  }
   async function send(p) {
-    await gather(p.pc);
+    if (closed || peers.get(p.uid) !== p) return;
+    await gather(p);
     if (closed || peers.get(p.uid) !== p) return;
     const { type, sdp } = p.pc.localDescription;
-    await api.command('meeting.signal', {
-      id: room,
-      session,
-      target: p.uid,
-      targetSession: p.session,
-      type,
-      sdp,
-      generation: p.generation,
-    });
+    const address = {id:room, session, target:p.uid, targetSession:p.session, generation:p.generation};
+    const publish = p.trickle && p.pc.iceGatheringState !== 'complete'
+      ? collectRoutes(p, address, sdp) : null;
+    await api.command('meeting.signal', { ...address, type, sdp });
+    publish?.();
   }
   function queue(p, fn) {
     p.queue = p.queue
@@ -49,7 +84,7 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
       })
       .catch((e) => {
         if (!closed && peers.get(p.uid) === p) {
-          p.retryAfter = Date.now() + 3000;
+          p.retryAfter = Date.now() + 1500;
           p.retry = true;
           onState(p.uid, 'reconnecting');
           onError(e);
@@ -72,7 +107,7 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
     p.retried = true;
     p.retry = false;
     p.recovering = true;
-    p.retryAfter = Date.now() + 18000;
+    p.retryAfter = Date.now() + 6000;
     p.lastAudio = Date.now();
     if (p.initiator) offer(p, true);
     else
@@ -90,6 +125,29 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
       p.recovering = false;
     });
   }
+  // Repair a stopped outbound stream locally before the listener has to
+  // request a restart. Never change the capture track or its mute state.
+  function checkSender(p) {
+    const sender = p.audio?.sender;
+    if (p.repairing || !micOn?.() || mic?.readyState !== 'live' || !sender ||
+        p.pc.signalingState !== 'stable') return;
+    let task;
+    try {
+      if (!sender.track) task = sender.replaceTrack(mic);
+      else if (sender.track === mic) {
+        const params = sender.getParameters();
+        if (params.encodings?.length === 1 && params.encodings[0].active === false) {
+          params.encodings[0].active = true;
+          task = sender.setParameters(params);
+        }
+      }
+    } catch { return; }
+    if (!task) return;
+    p.repairing = true;
+    task.catch(() => {
+      if (micOn()) recover(p, true);
+    }).finally(() => { p.repairing = false; });
+  }
   async function monitor(p) {
     if (p.checking || p.recovering) return;
     const now = Date.now(),
@@ -97,11 +155,12 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
     if (
       p.retry ||
       state === 'failed' || state === 'closed' ||
-      (state !== 'connected' && now - p.changed > (state === 'disconnected' ? 5000 : 22000))
+      (state !== 'connected' && now - p.changed > (state === 'disconnected' ? 1500 : p.trickle ? 10000 : 22000))
     ) {
       recover(p);
       return;
     }
+    if (state === 'connected') checkSender(p);
     if (state !== 'connected' || p.muted) {
       if (state === 'connected' && p.retried && p.pc.signalingState === 'stable' && now >= p.retryAfter) {
         p.retried = false;
@@ -111,7 +170,7 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
       return;
     }
     if (!p.audio || p.audio.receiver.track.readyState === 'ended') {
-      if (now - p.lastAudio >= 10000) recover(p, true);
+      if (now - p.lastAudio >= 4500) recover(p, true);
       return;
     }
     p.checking = true;
@@ -130,7 +189,7 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
           onState(p.uid, 'connected');
         }
         p.lastAudio = now;
-      } else if (!p.muted && now - p.lastAudio >= 10000) {
+      } else if (!p.muted && now - p.lastAudio >= 4500) {
         // When a previously working receiver loses its source despite a
         // stable transport, renegotiate the media lines immediately.
         recover(p, packets > 0 && p.pc.signalingState === 'stable' && p.audio.receiver.track.muted);
@@ -142,11 +201,14 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
       p.checking = false;
     }
   }
-  const watchdog = setInterval(() => {
+  function checkConnections() {
     for (const p of peers.values()) monitor(p);
-  }, 2500);
+  }
+  const watchdog = setInterval(checkConnections, 1500);
   function offer(p, restart = false) {
     return queue(p, async () => {
+      p.stopGathering?.();
+      p.routes = 0;
       // New connections have a new DTLS fingerprint. Signal the distinction
       // using the existing opaque generation field, also accepted by older apps.
       p.generation = (restart ? '' : 'fresh_') + crypto.randomUUID();
@@ -176,8 +238,9 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
       p = add(p, true);
     }
     queue(p, async () => {
-      if (msg.type === 'offer' && !p.initiator) {
-        if (p.generation === msg.generation) return;
+      if (msg.type === 'offer' && !p.initiator && p.generation !== msg.generation) {
+        p.stopGathering?.();
+        p.routes = 0;
         p.generation = msg.generation;
         await p.pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
         // Answer on the offered media lines. Creating additional transceivers here
@@ -199,6 +262,13 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
       ) {
         await p.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
       }
+      if (p.trickle && msg.generation === p.generation && msg.candidates) {
+        for (; p.routes < msg.candidates.length; p.routes++) {
+          if (closed || peers.get(p.uid) !== p) return;
+          // A single unsupported route must not tear down a working call.
+          try { await p.pc.addIceCandidate(msg.candidates[p.routes]); } catch {}
+        }
+      }
     });
   }
   let off, retryListener;
@@ -206,11 +276,11 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
     off = api.watchSignals(room, session, signal, (e) => {
       if (closed) return;
       onError(e);
-      retryListener = setTimeout(listen, 4000);
+      retryListener = setTimeout(listen, 1500);
     }, onListening);
   }
   listen();
-  function add({uid, session: remoteSession, muted, lastRequest}, reconnecting = false) {
+  function add({uid, session: remoteSession, muted, lastRequest, trickle}, reconnecting = false) {
     const pc = new RTCPeerConnection({ iceServers: ice }),
       remote = new MediaStream();
     const initiator = session < remoteSession;
@@ -227,6 +297,8 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
       lastAudio: Date.now(),
       retryAfter: 0,
       muted,
+      trickle,
+      routes: 0,
       lastRequest,
       queue: Promise.resolve(),
       initiator,
@@ -248,6 +320,9 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
       }
       if (pc.connectionState === 'failed') recover(p);
     };
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'failed') recover(p);
+    };
     queue(p, async () => {
       await audio?.sender.replaceTrack(mic);
       await video?.sender.replaceTrack(videoTrack);
@@ -261,6 +336,11 @@ export function voiceRoom({ api, room, session, ice, onRemote, onState, onError,
     return p;
   }
   return {
+    checkConnections,
+    connected(row) {
+      const peer = peers.get(row.uid);
+      return !!peer && peer.session === row.session && peer.pc.connectionState === 'connected';
+    },
     sync(rows) {
       const live = rows.filter((x) => x.uid !== api.uid && x.status === 'admitted');
       for (const p of peers.values())

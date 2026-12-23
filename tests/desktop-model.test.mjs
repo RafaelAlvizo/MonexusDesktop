@@ -542,13 +542,84 @@ test('schedule shows today, one upcoming entry per series and only the selected 
   assert.equal(firstMeeting('2026-12-15T07:00',[0,1,2,3,4,5,6],'UTC',Date.parse('2026-12-15T08:00Z')),Date.parse('2026-12-16T07:00Z'));
 });
 
+test('a delayed roster preserves live sessions without admitting stale or removed peers', async () => {
+  const {meetingRoster}=await import('../src/meetingSession.mjs');
+  const now=1000000;
+  const row=(uid,age,status='admitted',session=uid)=>({uid,session,seen:now-age,status});
+  const rows=[row('me',125000),row('live',110000),row('new',1000),
+    row('expired',300000),row('unknown',110000),row('replacement',110000,'admitted','other'),
+    row('removed',500,'removed'),row('waiting',500,'waiting'),row('declined',500,'declined')];
+  const active=meetingRoster(rows,now,'me',r=>r.session===r.uid && r.uid!=='unknown');
+  assert.deepEqual(active.map(r=>r.uid),['me','live','new']);
+});
+
+test('voice sends early offers only to compatible peers and applies late routes once per generation', async t => {
+  const {voiceRoom}=await import('../src/voice.mjs');
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  const original={RTCPeerConnection:globalThis.RTCPeerConnection,MediaStream:globalThis.MediaStream};
+  t.after(()=>{for(const [key,value] of Object.entries(original)){
+    if(value===undefined) delete globalThis[key]; else globalThis[key]=value;
+  }});
+  const sent=[], peers=[], routes=[];
+  let receive;
+  globalThis.MediaStream=class {};
+  globalThis.RTCPeerConnection=class extends EventTarget {
+    constructor(){super();peers.push(this);}
+    iceGatheringState='gathering';
+    signalingState='have-local-offer';
+    connectionState='connected';
+    addTransceiver(){return {sender:{replaceTrack:async()=>{}}};}
+    async createOffer(){return {type:'offer',sdp:'a=ice-ufrag:current'};}
+    async setLocalDescription(description){this.localDescription=description;}
+    async setRemoteDescription(){this.signalingState='stable';}
+    async addIceCandidate(route){routes.push(route);}
+    close(){this.connectionState='closed';}
+  };
+  const api={uid:'me',watchSignals:(id,session,cb)=>{receive=cb;return ()=>{};},
+    command:async(name,p)=>sent.push(p)};
+  const room=voiceRoom({api,room:'test',ice:[],session:'a',onRemote:()=>{},onState:()=>{},onError:assert.fail});
+  t.after(()=>room.close());
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(resolve=>setImmediate(resolve));};
+  const rows=['b','c'].map(uid=>({uid,session:uid,status:'admitted',muted:true,trickle:uid==='b'}));
+  room.sync(rows);
+  await tick(0);
+  await tick(250);
+  assert.deepEqual(sent.map(s=>s.target),['b']);
+  assert(room.connected(rows[0]));
+  assert(!room.connected({...rows[0],session:'replaced'}));
+  const route={candidate:'candidate:1 1 udp 1 192.0.2.1 3478 typ relay',sdpMLineIndex:0};
+  const emit=fragment=>peers[0].dispatchEvent(Object.assign(new Event('icecandidate'),{
+    candidate:{...route,usernameFragment:fragment}}));
+  emit('obsolete');
+  emit('current');
+  await tick(100);
+  const generation=sent[0].generation;
+  assert.equal(sent[1].type,'candidates');
+  assert.equal(sent[1].generation,generation);
+  assert.deepEqual(sent[1].candidates,[route]);
+  const answer={from:'b',session:'b',generation,type:'answer',sdp:'answer',candidates:[route]};
+  receive({...answer,generation:'obsolete',candidates:[route,route]});
+  receive(answer);
+  receive(answer);
+  await tick(0);
+  assert.deepEqual(routes,[route]);
+  peers[1].iceGatheringState='complete';
+  peers[1].dispatchEvent(new Event('icegatheringstatechange'));
+  await tick(0);
+  assert.deepEqual(sent.map(s=>s.target),['b','b','c']);
+  room.sync([]);
+  emit('current');
+  await tick(200);
+  assert.equal(sent.length,3);
+});
+
 test('voice detects stalled packets on either side, respects mute and limits restarts', async t => {
   const {voiceRoom}=await import('../src/voice.mjs');
   const previous={RTCPeerConnection:globalThis.RTCPeerConnection,MediaStream:globalThis.MediaStream};
   t.after(()=>{for (const [key,value] of Object.entries(previous)) {
     if(value===undefined) delete globalThis[key]; else globalThis[key]=value;
   }});
-  let time=1000, tick, receive;
+  let time=1000, tick, receive, micOn=false;
   const sent=[], connections=[];
   t.mock.method(Date,'now',()=>time);
   t.mock.method(globalThis,'setInterval',fn=>{tick=fn;return undefined;});
@@ -559,10 +630,13 @@ test('voice detects stalled packets on either side, respects mute and limits res
     iceGatheringState='complete';
     packets=100;
     addTransceiver(kind) {
-      return {sender:{replaceTrack:async track=>{
+      const sender={replaceTrack:async track=>{
         if (this.broken) throw Error('Sender closed');
         this[kind] = track;
-      }},receiver:{track:this[kind+'Track']={kind},
+        sender.track = track;
+      },getParameters:()=>({encodings:[{active:this.sending}]}),
+      setParameters:async params=>{this.sending=params.encodings[0].active;}};
+      return {sender,receiver:{track:this[kind+'Track']={kind},
         getStats:async()=>[{type:'inbound-rtp',packetsReceived:this.packets}]}};
     }
     getTransceivers(){return [this.addTransceiver('audio')];}
@@ -574,7 +648,7 @@ test('voice detects stalled packets on either side, respects mute and limits res
   };
   const api={uid:'me',watchSignals:(room,session,cb)=>{receive=cb;return ()=>{};},
     command:async(name,p)=>{assert.equal(name,'meeting.signal');sent.push(p);}};
-  const room=voiceRoom({api,room:'test',ice:[],session:'b',onRemote:()=>{},onState:()=>{},onError:assert.fail});
+  const room=voiceRoom({api,room:'test',ice:[],session:'b',micOn:()=>micOn,onRemote:()=>{},onState:()=>{},onError:assert.fail});
   t.after(()=>room.close());
   const rows=['a','c'].map(uid=>({uid,session:uid,status:'admitted',muted:false}));
   const advance=async ms=>{time+=ms;tick();await new Promise(resolve=>setImmediate(resolve));};
@@ -585,7 +659,7 @@ test('voice detects stalled packets on either side, respects mute and limits res
   await advance(2500);
   sent.length=0;
   connections[1].packets++;
-  await advance(11000);
+  await advance(4600);
   assert.deepEqual(sent.map(s=>s.type),['restart']);
   await advance(1000);
   assert.equal(sent.length,1);
@@ -599,13 +673,21 @@ test('voice detects stalled packets on either side, respects mute and limits res
   // A sender failure should only replace the affected pair. The good
   // connection and its local audio must stay alive.
   connections[1].broken=true;
-  const mic={kind:'audio'};
+  const mic={kind:'audio',readyState:'live'};
   await room.microphone(mic);
   await advance(0);
   assert.equal(connections.length,3);
   assert.equal(connections[0].audio,mic);
   assert.equal(connections[1].connectionState,'closed');
   assert.equal(connections[2].audio,mic);
+  connections[2].signalingState='stable';
+  connections[2].sending=false;
+  await advance(1500);
+  assert.equal(connections[2].sending,false);
+  micOn=true;
+  await advance(1500);
+  assert.equal(connections[2].sending,true);
+  assert.equal(connections.length,3);
   assert.match(sent.at(-1).generation,/^fresh_/);
   assert.equal(sent.at(-1).target,'c');
   const fresh={from:'a',session:'a',type:'offer',generation:'fresh_new',sdp:'offer'};
@@ -652,7 +734,7 @@ test('meeting wakeups coalesce, retry a temporary outage and honor confirmed los
   unlock();
   await flush();
   assert.deepEqual(states,[true,false]);
-  time+=4000;
+  time+=1500;
   heartbeat.wake();
   await flush();
   assert.equal(states.at(-1),true);

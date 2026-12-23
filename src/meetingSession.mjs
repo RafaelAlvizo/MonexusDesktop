@@ -6,11 +6,20 @@ export function watchMeetingState(subscribe, receive) {
     off = subscribe(value => {
       if (!stopped) receive(value);
     }, () => {
-      if (!stopped) retry = setTimeout(listen, 4000);
+      if (!stopped) retry = setTimeout(listen, 1500);
     });
   }
   listen();
   return () => { stopped = true; clearTimeout(retry); off?.(); };
+}
+
+// A missed Firestore update is not a hang-up. Keep an existing live link
+// visible briefly, but never start one from an expired or replaced seat.
+export function meetingRoster(rows, now, uid, connected) {
+  return rows.filter(row => row.status === 'admitted' && (
+    row.seen > now - 90000 ||
+    (row.seen > now - 300000 && (row.uid === uid || connected(row)))
+  ));
 }
 
 // Coalesce device updates while a request is in flight. Timer, foreground and
@@ -27,7 +36,7 @@ export function meetingHeartbeat(send, connection, denied) {
       connection(true);
     }, error => {
       if (stopped) return;
-      due = Date.now() + 4000;
+      due = Date.now() + 1500;
       connection(false);
       const refused = ['functions/permission-denied','functions/failed-precondition',
         'functions/unauthenticated','functions/invalid-argument','functions/not-found'].includes(error.code);
@@ -45,6 +54,6 @@ export function meetingHeartbeat(send, connection, denied) {
   function wake() {
     if (!sending && Date.now() >= due) update();
   }
-  const timer = setInterval(wake, 4000);
+  const timer = setInterval(wake, 1500);
   return { wake, update, close() { stopped = true; clearInterval(timer); } };
 }
