@@ -92,6 +92,9 @@ async function getWorkspace(user) {
         '.',
     );
   }
+  const changes = new EventTarget();
+  const historyCache = new Map();
+  let directory, directoryRequest = 0;
   const command = async (action, p = {}) => {
     if (auth.currentUser?.uid !== uid) throw Error('This workspace session has ended.');
     let timeout = 300000;
@@ -101,7 +104,23 @@ async function getWorkspace(user) {
     if (['meeting.pulse','meeting.ice','meeting.signal'].includes(action)) timeout = 12000;
     const call = c.httpsCallable(calls, action.startsWith('vault.') ? 'vault' : 'workspace', { timeout });
     try {
-      return (await call({ action, p })).data;
+      const listing = action === 'channel.list';
+      const sequence = listing ? ++directoryRequest : 0;
+      const cached = listing && directory && !p.force && Date.now() < directory.expires ? directory : null;
+      const params = listing ? { conditional: true, ...(cached && { known: cached.version }) } : p;
+      const result = (await call({ action, p: params })).data;
+      if (listing && !Array.isArray(result)) {
+        const page = result.unchanged ? cached : result;
+        if (sequence === directoryRequest && !result.unchanged)
+          directory = page.version ? { ...page, expires: Date.now() + 120000 } : null;
+        return page.rows;
+      }
+      if (action === 'channel.direct' || action === 'channel.save') {
+        directoryRequest++; directory = null;
+      }
+      if (p.channel && /^channel\.(post|edit|delete|vote|pin|react|forward)$/.test(action))
+        changes.dispatchEvent(new Event(p.channel));
+      return result;
     } catch (error) {
       if (action !== 'meeting.pulse' || error.code !== 'functions/unauthenticated' ||
           auth.currentUser?.uid !== uid) throw error;
@@ -173,6 +192,22 @@ async function getWorkspace(user) {
     if (noticePosts.size > 20) noticePosts.delete(noticePosts.keys().next().value);
     messageEvents.dispatchEvent(new Event(channel));
   }
+  // Scope cached pages to this authenticated session. The server checks
+  // current permissions before confirming a version, even on a cache hit.
+  async function history(params) {
+    const key = JSON.stringify(params), cached = historyCache.get(key);
+    const result = await command('channel.history', {
+      ...params, conditional: true, ...(cached && { known: cached.version }),
+    });
+    if (Array.isArray(result)) return result; // Older Functions deployment.
+    const page = result.unchanged ? cached : result;
+    historyCache.delete(key);
+    if (page.version) {
+      historyCache.set(key, page);
+      if (historyCache.size > 24) historyCache.delete(historyCache.keys().next().value);
+    }
+    return [...page.rows];
+  }
   r.goOnline(rt);
   return {
     uid,
@@ -225,6 +260,8 @@ async function getWorkspace(user) {
         ]);
       } finally {
         clearTimeout(timer);
+        directory = null;
+        historyCache.clear();
         r.goOffline(rt);
         await signOut(auth);
       }
@@ -553,11 +590,18 @@ async function getWorkspace(user) {
     },
     watchUnreadConversations(cb, fail) {
       return f.onSnapshot(f.collection(db, 'members', uid, 'conversationActivity'),
-        {includeMetadataChanges:true}, snap => cb(snap.docs.map(d => ({ channel: d.id, peer: d.data().peer,
+        {includeMetadataChanges:true}, snap => {
+          if (!snap.metadata.fromCache) {
+            for (const change of snap.docChanges())
+              if (change.type === 'modified' || (change.type === 'added' && change.doc.data().unread))
+                changes.dispatchEvent(new Event(change.doc.id));
+          }
+          cb(snap.docs.map(d => ({ channel: d.id, peer: d.data().peer,
           unread:d.data().unread === true, latest:[d.data().lastActivity,d.data().latest,d.data().readThrough].filter(Boolean).sort().at(-1) || '',
           firstUnread:d.data().unreadPositions?.[0] || d.data().latest, readThrough:d.data().readThrough || '',
           confirmed:!snap.metadata.fromCache,
-          count: d.data().unreadPositions?.length || 1 })), !snap.metadata.fromCache), fail);
+          count: d.data().unreadPositions?.length || 1 })), !snap.metadata.fromCache);
+        }, fail);
     },
     watchMessages(key, cb, fail, { pinned = false, limit = 50 } = {}) {
       const base = r.ref(rt, 'messages/' + key),
@@ -579,7 +623,14 @@ async function getWorkspace(user) {
         renderNotice();
       }
       const stop = subscribeWithFallback({
-        interval:1500,
+        watchChanges: wake => {
+          changes.addEventListener(key, wake);
+          messageEvents.addEventListener(key, wake);
+          return () => {
+            changes.removeEventListener(key, wake);
+            messageEvents.removeEventListener(key, wake);
+          };
+        },
         watchConnection: notify => r.onValue(r.ref(rt, '.info/connected'), snap => notify(snap.val() === true)),
         watchRows: (notify, reject) => r.onValue(q, snap => {
           const rows = [];
@@ -589,7 +640,7 @@ async function getWorkspace(user) {
         read: async () => {
           if (!pinned) {
             const before = noticePosts.get(key);
-            const rows = await command('channel.history', {channel:key});
+            const rows = await history({channel:key});
             if (before === noticePosts.get(key)) noticePosts.delete(key);
             return rows;
           }
@@ -597,7 +648,7 @@ async function getWorkspace(user) {
           let before;
           while (rows.length < limit) {
             const count = Math.min(100, limit - rows.length);
-            const page = await command('channel.history', { channel: key, pinned: true, limit: count, before });
+            const page = await history({ channel: key, pinned: true, limit: count, before });
             rows.push(...page);
             if (page.length < count) break;
             before = page[0].id;
@@ -616,7 +667,10 @@ async function getWorkspace(user) {
           if (!pinned && live) noticePosts.delete(key);
           cb(current,live);
         },
-        fail: error => { noticePosts.delete(key); current = []; fail(error); },
+        fail: error => {
+          if (/permission/i.test(error.code || error.message)) historyCache.clear();
+          noticePosts.delete(key); current = []; fail(error);
+        },
       });
       return () => { stop(); messageEvents.removeEventListener(key,renderNotice); };
     },
@@ -641,14 +695,15 @@ async function getWorkspace(user) {
         timer;
       function clear() {
         clearTimeout(timer);
+        if (!last) return Promise.resolve();
         last = 0;
         return r.remove(ref).catch(() => {});
       }
       return {
         update() {
           if (Date.now() - last > 1800) {
+            if (!last) disconnect.remove().catch(() => {});
             last = Date.now();
-            disconnect.remove().catch(() => {});
             r.set(ref, r.serverTimestamp()).catch(() => {});
           }
           clearTimeout(timer);
@@ -676,7 +731,7 @@ async function getWorkspace(user) {
       const stop = subscribeWithFallback({
         watchConnection: notify => r.onValue(r.ref(rt, '.info/connected'), snap => notify(snap.val() === true)),
         watchRows: (notify, reject) => r.onValue(r.ref(rt, 'presence'), snap => notify(snap.val() || {}), reject),
-        read: () => command('presence.list'), interval: 15000,
+        read: () => command('presence.list'), interval: 15000, maxInterval: 45000,
         update: data => { sessions = data; render(); },
         fail: error => { sessions = {}; render(); fail(error); },
       });

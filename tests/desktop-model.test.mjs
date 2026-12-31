@@ -156,6 +156,7 @@ test('a delayed history request cannot replace a newer live message or update a 
   const reading = new Promise(resolve => { started = resolve; });
   const values = [];
   const stop = subscribeWithFallback({
+    grace: 0,
     watchConnection: cb => { connection = cb; return () => {}; },
     watchRows: cb => { snapshot = cb; return () => {}; },
     read: () => new Promise(resolve => { resolveRead = resolve; started(); }),
@@ -169,6 +170,58 @@ test('a delayed history request cannot replace a newer live message or update a 
   stop();
   snapshot(['late']);
   assert.deepEqual(values, [['new']]);
+});
+
+test('live chat skips HTTPS at startup and confirms an unchanged reconnect once', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  let connection, snapshot, reads = 0;
+  const stop = subscribeWithFallback({
+    watchConnection: cb => { connection = cb; return () => {}; },
+    watchRows: cb => { snapshot = cb; return () => {}; },
+    read: async () => { reads++; return []; }, update: () => {}, fail: assert.fail,
+  });
+  connection(false);
+  t.mock.timers.tick(1000);
+  connection(true);
+  snapshot([]);
+  t.mock.timers.tick(60000);
+  assert.equal(reads,0);
+  connection(false);
+  connection(true);
+  t.mock.timers.tick(1);
+  await Promise.resolve();
+  t.mock.timers.tick(60000);
+  assert.equal(reads,1);
+  stop();
+});
+
+test('idle fallback backs off, wakes on changes and stops polling after access denial', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  let wake, reads = 0, denied = false, errors = 0;
+  const stop = subscribeWithFallback({
+    watchConnection: () => () => {}, watchRows: () => () => {},
+    watchChanges: cb => { wake = cb; return () => {}; },
+    read: async () => {
+      reads++;
+      if (denied) throw Object.assign(Error('Access revoked'), {code:'functions/permission-denied'});
+      return [{ id: 'unchanged' }];
+    },
+    update: () => {}, fail: () => { errors++; },
+  });
+  for (let i = 0; i < 600; i++) {
+    t.mock.timers.tick(100);
+    await Promise.resolve();
+  }
+  assert.equal(reads,5);
+  denied = true;
+  wake();
+  t.mock.timers.tick(100);
+  await Promise.resolve();
+  assert.equal(errors,1);
+  wake();
+  t.mock.timers.tick(60000);
+  assert.equal(reads,6);
+  stop();
 });
 
 test('whiteboard resizing anchors the opposite corner and supports legacy shapes and strokes', () => {

@@ -1,5 +1,8 @@
-## Meetings
+## Channels and direct messages
 
-- Stay in the call when the participant list is slow to update or your workspace role changes.
-- If one audio connection stalls, Monexus repairs it automatically while everyone else keeps talking. Your microphone stays muted if you muted it.
-- After sleep or a network interruption, you can resume the same session for up to 30 minutes if the meeting is still open and you still have access.
+- Keep chatting live in channels, groups and DMs with fewer duplicate downloads when you open a conversation or return to Monexus.
+- Use **Load earlier posts** to read older messages as needed. Pinned posts, reactions and edits stay in sync.
+
+## Connection recovery
+
+- Keep working through a network interruption. Monexus checks less often when nothing changes and resumes live updates when the connection returns.

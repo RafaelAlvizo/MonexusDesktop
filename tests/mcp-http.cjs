@@ -472,6 +472,30 @@ async function check() {
       cursor: first.next,
     });
   assert.notEqual(first.items[0].id, next.items[0].id);
+  const directory = await command(owner,'channel.list',{conditional:true});
+  assert(directory.rows.some(row => row.id === channel));
+  assert((await command(owner,'channel.list',{conditional:true,known:directory.version})).unchanged);
+  const conditional = {channel,conditional:true};
+  const initial = await command(owner,'channel.history',conditional);
+  assert(initial.version && initial.rows.some(row => row.id === key));
+  assert.deepEqual(await command(owner,'channel.history',{...conditional,known:initial.version}),
+    {unchanged:true,version:initial.version});
+  await assert.rejects(command(outside,'channel.history',{...conditional,known:initial.version}));
+  assert.deepEqual(await command(owner,'channel.history',{channel}),initial.rows);
+  await command(owner,'channel.pin',{channel,id:key,value:true});
+  const changed = await command(owner,'channel.history',{...conditional,known:initial.version});
+  assert.notEqual(changed.version,initial.version);
+  assert(changed.rows.find(row => row.id === key).pinned);
+  assert((await command(owner,'channel.history',{channel,pinned:true})).some(row => row.id===key));
+  await command(owner,'channel.pin',{channel,id:key,value:false});
+  const meta = fs.doc('chatArchive/c_'+channel);
+  assert.equal((await meta.get()).get('complete'),true);
+  await meta.update({pending:1});
+  try {
+    const fallback = await command(owner,'channel.history',{...conditional,known:(await meta.get()).get('version')});
+    assert(fallback.rows.some(row=>row.id===key));
+    assert(!fallback.version);
+  } finally { await meta.update({pending:0}); }
   const root = (await use(t, 'read_messages', { channel })).items.find(
     (x) => x.id === key,
   );
@@ -648,6 +672,8 @@ async function check() {
   assert((await use(t,'read_messages',{channel})).items.some(m=>m.id===key));
   await denied(t, 'delete_message', { channel, id: key, rev: 0 });
   await use(t, 'delete_message', { channel, id: key, rev: 1 });
+  const deleted = (await command(member,'channel.history',{channel})).find(row=>row.id===key);
+  assert(deleted.deleted && !deleted.body && !deleted.reactions);
   const room = await use(t, 'create_meeting', {
     title: 'Fixture meeting',
     start: Date.now()+86400000, duration:60,

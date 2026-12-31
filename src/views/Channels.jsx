@@ -1165,10 +1165,10 @@ export default function Channels({
   useEffect(() => {
     let live = true,
       sequence = 0;
-    const reload = async () => {
+    const reload = async (force = false) => {
       const request = ++sequence;
       try {
-        const result = await api.command('channel.list');
+        const result = await api.command('channel.list', { force });
         if (live && sequence === request) {
           setList(result);
           setDirectoryReady(true); listFailed('');
@@ -1177,11 +1177,17 @@ export default function Channels({
         if (live && sequence === request) {setDirectoryReady(true); listFailed(e.message);}
       }
     };
-    reload();
-    window.addEventListener('focus', reload);
+    reload(generation > 0);
+    let lastFocus = Date.now();
+    const onFocus = () => {
+      if (Date.now() - lastFocus < 15000) return;
+      lastFocus = Date.now();
+      reload();
+    };
+    window.addEventListener('focus', onFocus);
     return () => {
       live = false;
-      window.removeEventListener('focus', reload);
+      window.removeEventListener('focus', onFocus);
     };
   }, [api, generation]);
   useViewRefresh("channels", () => refresh(n => n + 1));
